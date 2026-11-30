@@ -7,10 +7,12 @@
 //! detached from the interpreter, so the filesystem and lock work
 //! inside a call never stalls the other threads of the calling
 //! process while it waits. A library refusal becomes a Python
-//! exception carrying the same message text the command line
-//! prints, under a subclass of DibsError picked by the error
-//! class of the refusal, so a Python caller can tell the classes
-//! apart the way a shell caller tells them apart by exit code.
+//! exception carrying the same message text the command line prints,
+//! under a subclass of DibsError picked by the error class of the
+//! refusal, so a Python caller can tell each class apart by the
+//! subclass it catches, where a shell caller tells the three caller
+//! error classes from the other four by exit code and the classes
+//! within each group apart by the message text alone.
 //!
 //! The command line reads the wall clock in UTC and offers no
 //! override, and the Rust library takes the current instant as an
