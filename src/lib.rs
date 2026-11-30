@@ -1,8 +1,9 @@
 //! Core protocol logic for dibs, the expiring claim lease protocol.
 //!
 //! A backlog lives in one registry file. The file holds one JSON
-//! document under the format name dibs-registry/1, and the document
-//! holds the items, their standing leases, and the full claim history,
+//! document under the format name dibs-registry/1, or dibs-registry/2
+//! in a registry that stands promoted, and the document holds the
+//! items, their standing leases, and the full claim history,
 //! so a state change and its history event publish in the same rename
 //! and can never disagree. Every mutating operation holds an exclusive
 //! flock on the lock file beside the registry across its whole read
