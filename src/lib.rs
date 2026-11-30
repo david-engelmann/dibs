@@ -1121,6 +1121,43 @@ fn parse_stored_instant(value: &Value) -> Result<Instant> {
     }
 }
 
+/// The key serde_json reserves for the map it hands a visitor in
+/// place of a number, under the arbitrary_precision feature the
+/// manifest takes. A number whose spelling the parser cannot hand
+/// over as a machine integer or float arrives as a one entry map
+/// under this key, with the raw spelling as the entry's string
+/// value, so the reader classifies the number by its spelling the
+/// way the reference reader does.
+const NUMBER_SPELLING_KEY: &str = "$serde_json::private::Number";
+
+/// Classify a stored number by its raw spelling. A spelling with
+/// no dot and no exponent letter is an integer spelling, and it
+/// lands in the Int variant where it parses at the standing
+/// delivery widths, as an unsigned 64 bit count where it carries
+/// no sign and as a signed 64 bit count where it carries the minus
+/// sign, the signed parse being the one that takes the bare
+/// negative zero to the integer zero. A spelling past those widths
+/// and a spelling carrying a dot or an exponent letter land in the
+/// Float variant through a float parse, as they did when the
+/// parser delivered them itself.
+fn number_from_spelling(spelling: &str) -> Value {
+    if !spelling.contains(['.', 'e', 'E']) {
+        let parsed = if spelling.starts_with('-') {
+            spelling.parse::<i64>().map(|value| value as i128).ok()
+        } else {
+            spelling.parse::<u64>().map(|value| value as i128).ok()
+        };
+        if let Some(value) = parsed {
+            return Value::Int(value);
+        }
+    }
+    Value::Float(
+        spelling
+            .parse()
+            .expect("a spelling the scanner accepted parses as a float"),
+    )
+}
+
 /// The strict JSON reader. A hand written Visitor over serde_json
 /// whose visit_map sees every key as it arrives and refuses a
 /// repeat at any level, because serde_json alone keeps the last
@@ -1213,6 +1250,14 @@ impl<'de> serde::Deserialize<'de> for Value {
                 let mut entries: Vec<(String, Value)> = Vec::new();
                 let mut seen: HashSet<String> = HashSet::new();
                 while let Some(key) = map.next_key::<String>()? {
+                    if entries.is_empty() && key == NUMBER_SPELLING_KEY {
+                        // The map is the number map serde_json hands
+                        // over in place of a number whose spelling it
+                        // cannot deliver as a machine value, and its
+                        // one entry's value is the raw spelling.
+                        let spelling = map.next_value::<String>()?;
+                        return Ok(number_from_spelling(&spelling));
+                    }
                     if !seen.insert(key.clone()) {
                         return Err(serde::de::Error::custom(format!(
                             "dibs-duplicate-key\x1f{key}"
