@@ -1139,7 +1139,13 @@ const NUMBER_SPELLING_KEY: &str = "$serde_json::private::Number";
 /// negative zero to the integer zero. A spelling past those widths
 /// and a spelling carrying a dot or an exponent letter land in the
 /// Float variant through a float parse, as they did when the
-/// parser delivered them itself.
+/// parser delivered them itself. A spelling that parses neither
+/// way is no number spelling at all, and the map that carried it
+/// was a literal object standing in the document rather than a
+/// number the parser handed over, so the reader hands it back as
+/// that object and the standing validators refuse it in their own
+/// forms, the way they refused it before the classification stood
+/// here.
 fn number_from_spelling(spelling: &str) -> Value {
     if !spelling.contains(['.', 'e', 'E']) {
         let parsed = if spelling.starts_with('-') {
@@ -1151,11 +1157,13 @@ fn number_from_spelling(spelling: &str) -> Value {
             return Value::Int(value);
         }
     }
-    Value::Float(
-        spelling
-            .parse()
-            .expect("a spelling the scanner accepted parses as a float"),
-    )
+    match spelling.parse::<f64>() {
+        Ok(value) => Value::Float(value),
+        Err(_) => Value::Object(vec![(
+            NUMBER_SPELLING_KEY.to_string(),
+            Value::Str(spelling.to_string()),
+        )]),
+    }
 }
 
 /// The strict JSON reader. A hand written Visitor over serde_json
