@@ -1111,6 +1111,100 @@ fn damage_truncated_and_empty_documents() {
     assert_corrupt_and_unchanged(&list_dir, "[1, 2, 3]");
 }
 
+/// A registry directory holding one offered item and nothing else,
+/// used by the negative zero pins to stage a document whose item
+/// stands open at epoch 0 beside its offered event at epoch 0.
+fn fresh_offered_dir(base: &Path, name: &str) -> PathBuf {
+    let directory = base.join(name);
+    std::fs::create_dir_all(&directory).unwrap();
+    let registry = Registry::new(directory.join("registry.json"));
+    registry
+        .offer("task-one", "a synthetic task", &t0())
+        .unwrap();
+    directory
+}
+
+#[test]
+fn reader_takes_an_item_epoch_spelled_negative_zero_as_zero() {
+    let base = temp_dir("negative-zero-item-epoch");
+    let directory = fresh_offered_dir(&base, "case");
+    let text = valid_text(&directory);
+    let spelled = text.replacen(
+        "\"token_hash\": null,\n      \"epoch\": 0,",
+        "\"token_hash\": null,\n      \"epoch\": -0,",
+        1,
+    );
+    assert_ne!(spelled, text);
+    std::fs::write(directory.join("registry.json"), &spelled).unwrap();
+    let registry = Registry::new(directory.join("registry.json"));
+    let rows = registry.board(&at(1)).unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].id, "task-one");
+    assert_eq!(rows[0].status, "open");
+    assert_eq!(rows[0].epoch, 0);
+    let events = registry.history(None).unwrap();
+    assert_eq!(events.len(), 1);
+    assert_eq!(events[0].epoch, 0);
+}
+
+#[test]
+fn reader_takes_an_offered_event_epoch_spelled_negative_zero_as_zero() {
+    let base = temp_dir("negative-zero-event-epoch");
+    let directory = fresh_offered_dir(&base, "case");
+    let text = valid_text(&directory);
+    let spelled = text.replacen(
+        "\"epoch\": 0,\n      \"previous_holder\": null",
+        "\"epoch\": -0,\n      \"previous_holder\": null",
+        1,
+    );
+    assert_ne!(spelled, text);
+    std::fs::write(directory.join("registry.json"), &spelled).unwrap();
+    let registry = Registry::new(directory.join("registry.json"));
+    let rows = registry.board(&at(1)).unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].epoch, 0);
+    let events = registry.history(None).unwrap();
+    assert_eq!(events.len(), 1);
+    assert_eq!(events[0].kind, "offered");
+    assert_eq!(events[0].epoch, 0);
+}
+
+#[test]
+fn reader_refuses_an_epoch_spelled_with_a_fraction_or_exponent_zero() {
+    let base = temp_dir("float-zero-epoch");
+    for (index, spelling) in ["-0.0", "-0e0"].iter().enumerate() {
+        let item_dir = fresh_offered_dir(&base, &format!("item-{index}"));
+        let item_text = valid_text(&item_dir).replacen(
+            "\"token_hash\": null,\n      \"epoch\": 0,",
+            &format!("\"token_hash\": null,\n      \"epoch\": {spelling},"),
+            1,
+        );
+        assert_ne!(item_text, valid_text(&item_dir));
+        assert_corrupt_and_unchanged(&item_dir, &item_text);
+        let event_dir = fresh_offered_dir(&base, &format!("event-{index}"));
+        let event_text = valid_text(&event_dir).replacen(
+            "\"epoch\": 0,\n      \"previous_holder\": null",
+            &format!("\"epoch\": {spelling},\n      \"previous_holder\": null"),
+            1,
+        );
+        assert_ne!(event_text, valid_text(&event_dir));
+        assert_corrupt_and_unchanged(&event_dir, &event_text);
+    }
+}
+
+#[test]
+fn reader_refuses_an_item_epoch_one_past_the_unsigned_width() {
+    let base = temp_dir("past-width-epoch");
+    let directory = fresh_offered_dir(&base, "case");
+    let text = valid_text(&directory).replacen(
+        "\"token_hash\": null,\n      \"epoch\": 0,",
+        "\"token_hash\": null,\n      \"epoch\": 18446744073709551616,",
+        1,
+    );
+    assert_ne!(text, valid_text(&directory));
+    assert_corrupt_and_unchanged(&directory, &text);
+}
+
 #[test]
 fn damage_event_holder_name_message_names_the_event() {
     let base = temp_dir("damage-event-holder");
