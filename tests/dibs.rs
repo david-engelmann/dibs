@@ -1206,6 +1206,37 @@ fn reader_refuses_an_item_epoch_one_past_the_unsigned_width() {
 }
 
 #[test]
+fn reader_refuses_an_item_epoch_carrying_a_number_map_with_an_unparseable_spelling() {
+    let base = temp_dir("crafted-number-map-item-epoch");
+    for (index, spelling) in ["abc", ""].iter().enumerate() {
+        let directory = fresh_offered_dir(&base, &format!("case-{index}"));
+        let text = valid_text(&directory).replacen(
+            "\"token_hash\": null,\n      \"epoch\": 0,",
+            &format!(
+                "\"token_hash\": null,\n      \"epoch\": \
+                 {{\"$serde_json::private::Number\": \"{spelling}\"}},"
+            ),
+            1,
+        );
+        assert_ne!(text, valid_text(&directory));
+        assert_corrupt_and_unchanged(&directory, &text);
+    }
+}
+
+#[test]
+fn reader_refuses_an_offered_event_epoch_carrying_a_number_map_with_an_unparseable_spelling() {
+    let base = temp_dir("crafted-number-map-event-epoch");
+    let directory = fresh_offered_dir(&base, "case");
+    let text = valid_text(&directory).replacen(
+        "\"epoch\": 0,\n      \"previous_holder\": null",
+        "\"epoch\": {\"$serde_json::private::Number\": \"abc\"},\n      \"previous_holder\": null",
+        1,
+    );
+    assert_ne!(text, valid_text(&directory));
+    assert_corrupt_and_unchanged(&directory, &text);
+}
+
+#[test]
 fn damage_event_holder_name_message_names_the_event() {
     let base = temp_dir("damage-event-holder");
     let (directory, text) = mutated(&base, "case", |doc| {
