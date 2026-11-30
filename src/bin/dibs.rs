@@ -54,7 +54,7 @@ positional arguments:
     offer               add an item to the backlog
     offer-batch         add a batch of items from JSON Lines input
     claim               lease an item under a new claim
-    claim-next          lease the first ready item in the backlog
+    claim-next          lease the highest-priority ready item in the backlog
     renew               extend the standing lease from its current expiry
     release             end the standing lease early
     complete            mark the item done under its standing lease
@@ -1223,7 +1223,7 @@ fn completion_script(shell: &str) -> &'static str {
             "        'offer:add an item to the backlog'\n",
             "        'offer-batch:add a batch of items from JSON Lines input'\n",
             "        'claim:lease an item under a new claim'\n",
-            "        'claim-next:lease the first ready item in the backlog'\n",
+            "        'claim-next:lease the highest-priority ready item in the backlog'\n",
             "        'renew:extend the standing lease from its current expiry'\n",
             "        'release:end the standing lease early'\n",
             "        'complete:mark the item done under its standing lease'\n",
@@ -1274,7 +1274,7 @@ fn completion_script(shell: &str) -> &'static str {
             "complete -c dibs -n '__fish_use_subcommand' -a offer -d 'add an item to the backlog'\n",
             "complete -c dibs -n '__fish_use_subcommand' -a offer-batch -d 'add a batch of items from JSON Lines input'\n",
             "complete -c dibs -n '__fish_use_subcommand' -a claim -d 'lease an item under a new claim'\n",
-            "complete -c dibs -n '__fish_use_subcommand' -a claim-next -d 'lease the first ready item in the backlog'\n",
+            "complete -c dibs -n '__fish_use_subcommand' -a claim-next -d 'lease the highest-priority ready item in the backlog'\n",
             "complete -c dibs -n '__fish_use_subcommand' -a renew -d 'extend the standing lease from its current expiry'\n",
             "complete -c dibs -n '__fish_use_subcommand' -a release -d 'end the standing lease early'\n",
             "complete -c dibs -n '__fish_use_subcommand' -a complete -d 'mark the item done under its standing lease'\n",
