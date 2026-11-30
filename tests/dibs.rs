@@ -3366,7 +3366,7 @@ fn cli_help_bodies_print_their_whole_texts() {
             "    offer               add an item to the backlog\n",
             "    offer-batch         add a batch of items from JSON Lines input\n",
             "    claim               lease an item under a new claim\n",
-            "    claim-next          lease the first ready item in the backlog\n",
+            "    claim-next          lease the highest-priority ready item in the backlog\n",
             "    renew               extend the standing lease from its current expiry\n",
             "    release             end the standing lease early\n",
             "    complete            mark the item done under its standing lease\n",
