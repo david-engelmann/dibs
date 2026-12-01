@@ -1,50 +1,91 @@
 # dibs
 
-Agents call dibs on tasks with expiring leases, so parallel agents can share one backlog without a central boss handing out work, measured on one shared registry of ten thousand tasks, with every claim accounted for.
+Agents call dibs on tasks with expiring leases, so parallel agents can share one backlog file without a central coordinator handing out work.
+
+[![CI](https://github.com/david-engelmann/dibs/actions/workflows/ci.yml/badge.svg)](https://github.com/david-engelmann/dibs/actions/workflows/ci.yml)
+
+## First run
+
+Clone the repo and run the library example. Two worker threads race for work on a fresh registry and each wins a different task, then a lapsed lease is taken over at the next fencing epoch and the old holder's late completion is refused.
+
+```sh
+git clone https://github.com/david-engelmann/dibs.git
+cd dibs
+cargo run --example first_claim
+```
+
+```
+offered build-core, write-docs
+two workers claimed two distinct items: build-core, write-docs
+carol holds water-plants at epoch 1 until 2026-01-15T09:01:00+00:00
+dave took water-plants over at epoch 2 after carol's lease lapsed
+carol's late complete is refused, exit 1, item 'water-plants' is held by 'dave', not by 'carol'
+5 offered holder=- epoch=0
+6 claimed holder=carol epoch=1
+7 taken_over holder=dave epoch=2
+8 completed holder=dave epoch=2
+```
+
+The example fixes every instant, so this output repeats exactly on every run. Cargo prints its build lines on stderr, and they are left out here. The bearer tokens the claims return are random and the example never prints them. The source is [examples/first_claim.rs](examples/first_claim.rs), and [examples/](examples/README.md) holds two more runnable walkthroughs for the command line.
+
+## Scope
 
 Dibs is a zero-daemon claim lease protocol for shared AI agent backlogs, carried by a Rust library (`dibs-ai`), the `dibs` command line, and a typed `abi3` Python package (`dibs-ai`, imported as `dibs`). Work is offered to a backlog that lives in one registry file on a shared filesystem, with optional directed acyclic task dependencies (`depends_on`), priorities (`0` critical to `3` low), capability `tags`, and takeover caps (`max_takeovers`). An agent claims a task under a lease that expires lazily unless the holder renews it, receiving a one-time cryptographic bearer token while the registry stores only its SHA-256 digest alongside monotonic fencing epochs and verifiable history.
 
-[![CI](https://github.com/david-engelmann/dibs/actions/workflows/ci.yml/badge.svg)](https://github.com/david-engelmann/dibs/actions/workflows/ci.yml)
-[![Crates.io](https://img.shields.io/crates/v/dibs-ai.svg)](https://crates.io/crates/dibs-ai)
-[![PyPI](https://img.shields.io/pypi/v/dibs-ai.svg)](https://pypi.org/project/dibs-ai/)
+| Area | What dibs does | Where it stops |
+| --- | --- | --- |
+| Leases | Grants a lease for a time to live of up to one year and evaluates expiry lazily on the next access | No daemon, timer, watcher, or notification ever fires |
+| Possession | Returns a one time bearer token, stores only its SHA-256 digest, and fences every lease with a monotonic epoch | A lost live token has no recovery path before its lease expires |
+| Storage | Keeps items, leases, and history in one JSON registry file under `dibs-registry/1` or `dibs-registry/2` | No network service and no federation across registry files |
+| Scheduling | Orders ready work by `depends_on` edges, priority `0` to `3`, capability `tags`, and offer order, and caps takeovers with `max_takeovers` | Dibs hands out claims and never runs, retries, or watches the work itself |
+| Clock | Rust callers pass an explicit instant to every lease decision, and Python callers may pass one or take the UTC wall clock | The command line always reads the UTC wall clock and takes no clock flag |
+| Surfaces | A Rust library, the `dibs` command line, and a typed Python package share one registry format | Sandboxing, workspaces, secrets, and checkpoints belong to the sibling tools below |
 
-```
-token MISnF1ZYy9dX7wp2qkbYofnvxVDtoLjGFufy-cjMLSI
-epoch 1
-expires_at 2026-11-07T15:19:21.298104+00:00
-```
+## Sibling tools
+
+Dibs sits beside six sibling tools for running agents in parallel.
+
+| Tool | What it does |
+| --- | --- |
+| [mayflybox](https://github.com/david-engelmann/mayflybox) | Runs one command in a disposable directory with a scrubbed environment and the network off by default |
+| [switchyard](https://github.com/david-engelmann/switchyard) | Furnishes isolated workspaces for parallel agents, each a worktree on its own branch with its own ports |
+| [wayside](https://github.com/david-engelmann/wayside) | Checkpoints agent sessions so any run can resume, fork, or rewind |
+| [ironpost](https://github.com/david-engelmann/ironpost) | Allows, denies, or rewrites an agent's shell, file, and network calls by rule |
+| [nightlatch](https://github.com/david-engelmann/nightlatch) | Brokers secrets as scoped, expiring capability tokens so the real key never reaches the agent |
+| [arvin](https://github.com/david-engelmann/arvin) | Cuts an agent run back in stages when it stops proving progress |
+
+## Documentation
+
+| Document | What it covers |
+| --- | --- |
+| [docs/README.md](docs/README.md) | The documentation index |
+| [docs/GUIDE.md](docs/GUIDE.md) | Writing a worker loop, renewing long tasks, takeovers and fencing, and exit codes |
+| [examples/README.md](examples/README.md) | The runnable examples and how to run each one |
+| [CONTRACT.md](CONTRACT.md) | The protocol obligations every surface is held to |
+| [ROADMAP.md](ROADMAP.md) | The landed and planned slices |
+| [CHANGELOG.md](CHANGELOG.md) | Release notes, with 1.0.0 staged ahead of its tag |
+| `cargo doc --open` | The Rust API reference, built locally from the clone |
 
 ## Install
 
-Install the `dibs` command line from crates.io with Cargo or from prebuilt release archives with `cargo-binstall`.
-
-```sh
-cargo install dibs-ai
-```
-
-```sh
-cargo binstall dibs-ai
-```
-
-Install the typed Python package (`import dibs`) from PyPI. Prebuilt `abi3` wheels cover Python 3.9 and newer across Linux, macOS, and Windows.
-
-```sh
-pip install dibs-ai
-```
-
-Run the non-root container image directly against a mounted working directory.
-
-```sh
-docker run --rm -v "$PWD:/work" ghcr.io/david-engelmann/dibs --help
-```
-
-To build and install from a local checkout, run Cargo from the repository root. Because the workspace isolates the internal `codepoint_scan` helper under `crates/codepoint_scan` with `publish = false`, installing the root crate places only `dibs` in `~/.cargo/bin`.
+Build and install the `dibs` command line from a clone with Cargo. Because the workspace isolates the internal `codepoint_scan` helper under `crates/codepoint_scan` with `publish = false`, installing the root crate places only `dibs` in `~/.cargo/bin`.
 
 ```sh
 git clone https://github.com/david-engelmann/dibs.git
 cd dibs
 cargo install --path .
 ```
+
+Build the typed Python package (`import dibs`) from the same clone into a virtual environment with maturin, the way CI builds it.
+
+```sh
+python3 -m venv .venv
+. .venv/bin/activate
+python -m pip install "maturin>=1.8.0,<2.0"
+maturin develop --manifest-path bindings/Cargo.toml
+```
+
+The release workflow is set up to publish `dibs-ai` to crates.io and PyPI, prebuilt archives for `cargo binstall`, and the `ghcr.io/david-engelmann/dibs` container image when the v1.0.0 tag is cut. That tag is not cut yet, so `cargo install dibs-ai`, `pip install dibs-ai`, and the container pull find nothing today.
 
 ## Quickstart
 
@@ -84,12 +125,12 @@ The examples below run in a new directory with a fresh registry, so every line o
 
 ### Atomic claims, renewals, releases, and lazy takeovers
 
-Two items are offered and one is claimed, and the board shows the standing claim beside the open item. Whenever a registry uses only `dibs-registry/1` fields, dibs writes `dibs-registry/1` byte for byte.
+Two items are offered and one is claimed. Whenever a registry uses only `dibs-registry/1` fields, dibs writes `dibs-registry/1` byte for byte.
 
 ```sh
 dibs --registry backlog.json offer write-docs --note "draft the user guide"
 dibs --registry backlog.json offer fix-parser --note "repair the date grammar"
-dibs --registry backlog.json claim --holder alice --ttl 3600 write-docs
+dibs --registry backlog.json claim --holder alice --ttl 3600 write-docs | tee claim.txt
 ```
 
 ```
@@ -100,12 +141,13 @@ epoch 1
 expires_at 2026-11-07T15:17:32.193891+00:00
 ```
 
-The holder renews the lease and then releases it. A renew extends the standing lease from its current expiry by the time to live, never from the instant of the renew. Credentials can be passed with `--token`, piped safely over bounded standard input with `--token -`, or read from `DIBS_TOKEN`.
+The holder renews the lease and then releases it. A renew extends the standing lease from its current expiry by the time to live, never from the instant of the renew. Credentials can be passed with `--token`, piped safely over bounded standard input with `--token -`, or read from `DIBS_TOKEN`. The first line reads back the token the claim above saved in `claim.txt`, because every claim issues a fresh one.
 
 ```sh
-printf '%s\n' "GLzH-0Q7SzjISfdBeJcjGa0LXhyVF9DG-Av3B-w6gDA" | \
+TOKEN=$(sed -n 's/^token //p' claim.txt)
+printf '%s\n' "$TOKEN" | \
   dibs --registry backlog.json renew --holder alice --token - --epoch 1 --ttl 1800 write-docs
-DIBS_TOKEN="GLzH-0Q7SzjISfdBeJcjGa0LXhyVF9DG-Av3B-w6gDA" \
+DIBS_TOKEN="$TOKEN" \
   dibs --registry backlog.json release --holder alice --epoch 1 write-docs
 ```
 
@@ -194,7 +236,14 @@ sleep 2
 dibs --registry swarm.json reset flaky-step --json
 ```
 
-```json
+```
+offered flaky-step
+token D4xrLK6TtE1SI4Ux6STr7nwUm4Oqn0rZjCLVHVWxkmc
+epoch 1
+expires_at 2026-12-01T17:36:27.843018+00:00
+token rFwvHeHEMvbzCj4HtzKievd2HXc2iZrOac4ABbDK0YE
+epoch 2
+expires_at 2026-12-01T17:36:29.899655+00:00
 {"item": "flaky-step", "status": "open", "epoch": 2, "takeover_count": 0}
 ```
 
