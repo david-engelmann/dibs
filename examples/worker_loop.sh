@@ -6,7 +6,8 @@
 # waits on build-core, and write-notes stands alone at the lowest
 # priority. claim-next always grants the highest priority ready task,
 # so the worker drains the graph in dependency order and reaches the
-# low priority note last.
+# low priority note last. The script exits 0 only when the loop ends on
+# the no ready item refusal.
 #
 # Run it from a clone after `cargo build` with
 #   DIBS=target/debug/dibs sh examples/worker_loop.sh
@@ -36,3 +37,6 @@ while granted=$("$DIBS" --registry "$registry" claim-next --holder worker-1 --tt
   DIBS_TOKEN="$token" "$DIBS" --registry "$registry" complete --holder worker-1 --epoch "$epoch" "$item"
 done
 cat "$work/refusal"
+# Exit 1 also covers a corrupt registry or an I/O failure, so only the
+# no ready item refusal counts as a finished drain.
+grep -q '^error: no ready item stands in the backlog$' "$work/refusal"

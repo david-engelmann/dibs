@@ -4,7 +4,7 @@ This guide covers the loop a worker runs against a dibs backlog, what happens wh
 
 ## The worker loop
 
-A worker asks for the next ready task with `claim-next`, does the work, and finishes with `complete`. `claim-next` grants the highest priority ready task, breaking ties by offer order, so a dependency graph drains in order without the worker knowing the graph. When nothing is ready it refuses at exit `1`, which is the signal to stop or wait.
+A worker asks for the next ready task with `claim-next`, does the work, and finishes with `complete`. `claim-next` grants the highest priority ready task, breaking ties by offer order, so a dependency graph drains in order without the worker knowing the graph. When nothing is ready it refuses at exit `1` with the stderr line `error: no ready item stands in the backlog`, which is the signal to stop or wait. Exit `1` also covers a corrupt registry and I/O failures, so a worker reads that line before treating the backlog as drained, as the example script does.
 
 [examples/worker_loop.sh](../examples/worker_loop.sh) runs that loop over four tasks. `deploy-api` waits on `run-tests`, which waits on `build-core`, and `write-notes` stands alone at the lowest priority.
 
@@ -29,7 +29,7 @@ error: no ready item stands in the backlog
 
 Before the loop starts, `ready` lists only the two tasks with no open prerequisite. `run-tests` becomes ready the moment `build-core` completes, and it outranks `write-notes` on priority. The script reads the item, token, and epoch from the `--json` form of `claim-next` and hands the token to `complete` through `DIBS_TOKEN`, so the token never appears on a command line.
 
-Several workers can run the same loop against one registry. Each `claim-next` runs under one exclusive lock, so two workers never receive the same task.
+Several workers can run the same loop against one registry. Each `claim-next` runs under one exclusive lock, so two workers never receive the same standing lease. The lock does not stop work from overlapping, though. A worker that keeps running after its lease expires can still be working when another worker takes the task over, so renew in time and guard side effects with the epoch, as the takeover section below describes.
 
 ## Renew before the lease runs out
 

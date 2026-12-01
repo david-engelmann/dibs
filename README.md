@@ -130,7 +130,7 @@ Two items are offered and one is claimed. Whenever a registry uses only `dibs-re
 ```sh
 dibs --registry backlog.json offer write-docs --note "draft the user guide"
 dibs --registry backlog.json offer fix-parser --note "repair the date grammar"
-dibs --registry backlog.json claim --holder alice --ttl 3600 write-docs | tee claim.txt
+( umask 077; dibs --registry backlog.json claim --holder alice --ttl 3600 write-docs | tee claim.txt )
 ```
 
 ```
@@ -141,7 +141,7 @@ epoch 1
 expires_at 2026-11-07T15:17:32.193891+00:00
 ```
 
-The holder renews the lease and then releases it. A renew extends the standing lease from its current expiry by the time to live, never from the instant of the renew. Credentials can be passed with `--token`, piped safely over bounded standard input with `--token -`, or read from `DIBS_TOKEN`. The first line reads back the token the claim above saved in `claim.txt`, because every claim issues a fresh one.
+The holder renews the lease and then releases it. A renew extends the standing lease from its current expiry by the time to live, never from the instant of the renew. Credentials can be passed with `--token`, piped safely over bounded standard input with `--token -`, or read from `DIBS_TOKEN`. The first line reads back the token the claim above saved in `claim.txt`, because every claim issues a fresh one. The claim writes that file under `umask 077`, so only its owner can read the live token.
 
 ```sh
 TOKEN=$(sed -n 's/^token //p' claim.txt)

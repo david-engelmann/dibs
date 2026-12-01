@@ -21,9 +21,20 @@ fn at(hour: i64, minute: i64, second: i64) -> Instant {
         .expect("the fixed instant stands")
 }
 
+/// Removes the example's temporary directory when `main` returns,
+/// whether it succeeds, fails early, or unwinds.
+struct RemoveDirOnDrop(PathBuf);
+
+impl Drop for RemoveDirOnDrop {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let dir = std::env::temp_dir().join(format!("dibs-first-claim-{}", std::process::id()));
     std::fs::create_dir_all(&dir)?;
+    let _cleanup = RemoveDirOnDrop(dir.clone());
     let path: PathBuf = dir.join("backlog.json");
     let registry = Arc::new(Registry::new(path));
 
@@ -87,6 +98,5 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         );
     }
 
-    std::fs::remove_dir_all(&dir)?;
     Ok(())
 }
