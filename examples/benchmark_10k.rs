@@ -2,9 +2,10 @@
 //!
 //! Benchmarks a single shared `dibs-registry/2` file holding 10,000 synthetic
 //! tasks with priorities (`0` to `3`), capability tags, 10,000 directed acyclic
-//! dependency edges, and takeover caps. All task identifiers, holder names, and
-//! logical timestamps are synthetic and deterministic, with zero real traces or
-//! machine-specific paths.
+//! dependency edges arranged as 2,500 four-stage diamond pipelines, and
+//! takeover caps. All task identifiers, holder names, and logical timestamps
+//! are synthetic and deterministic, with zero real traces or machine-specific
+//! paths.
 //!
 //! Run from a clone with `cargo run --release --example benchmark_10k`.
 
@@ -12,9 +13,9 @@ use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::thread;
-use std::time::{Duration, Instant as WallInstant};
+use std::time::{Duration, Instant as WallInstant, SystemTime, UNIX_EPOCH};
 
-use dibs::{Instant, OfferSpec, Registry};
+use dibs::{Error, Event, Instant, OfferSpec, Registry};
 
 const TASK_COUNT: usize = 10_000;
 const PIPELINE_LEN: usize = 4;
@@ -23,6 +24,8 @@ const CYCLES_PER_WORKER: usize = 15;
 const TAKEOVER_COUNT: usize = 16;
 const READ_ITERATIONS: usize = 5;
 const POST_COMPACT_CYCLES: usize = 20;
+const EXPECTED_TOTAL_CLAIMS: usize =
+    WORKER_COUNT * CYCLES_PER_WORKER + TAKEOVER_COUNT * 2 + POST_COMPACT_CYCLES;
 
 /// Removes the benchmark's throwaway directory on drop so nothing is left behind.
 struct RemoveDirOnDrop(PathBuf);
@@ -41,12 +44,28 @@ fn task_id(index: usize) -> String {
     format!("task-{index:05}")
 }
 
-fn task_stage(id: &str) -> usize {
+fn task_index(id: &str) -> usize {
     let digits = id
         .strip_prefix("task-")
         .expect("synthetic task id has task- prefix");
-    let index: usize = digits.parse().expect("synthetic task index parses");
-    index % PIPELINE_LEN
+    digits.parse().expect("synthetic task index parses")
+}
+
+fn task_stage(id: &str) -> usize {
+    task_index(id) % PIPELINE_LEN
+}
+
+/// Returns the DAG prerequisites for `index` in a four-stage diamond pipeline.
+///
+/// Stage 0 is the root, stages 1 and 2 fan out in parallel from stage 0, and
+/// stage 3 joins stages 1 and 2.
+fn prerequisites(index: usize) -> Vec<String> {
+    match index % PIPELINE_LEN {
+        0 => Vec::new(),
+        1 => vec![task_id(index - 1)],
+        2 => vec![task_id(index - 2)],
+        _ => vec![task_id(index - 2), task_id(index - 1)],
+    }
 }
 
 fn build_synthetic_backlog() -> (Vec<OfferSpec>, usize) {
@@ -68,11 +87,7 @@ fn build_synthetic_backlog() -> (Vec<OfferSpec>, usize) {
             tags.push("arm64".to_string());
         }
 
-        let depends_on = match stage {
-            0 => Vec::new(),
-            1 | 2 => vec![task_id(i - 1)],
-            _ => vec![task_id(i - 2), task_id(i - 1)],
-        };
+        let depends_on = prerequisites(i);
         edge_count += depends_on.len();
 
         let max_takeovers = if i.is_multiple_of(10) { Some(2) } else { None };
@@ -109,10 +124,7 @@ fn percentile_ms(sorted: &[Duration], p: f64) -> f64 {
 }
 
 fn sum_durations(samples: &[Duration]) -> Duration {
-    samples
-        .iter()
-        .copied()
-        .fold(Duration::ZERO, |acc, d| acc + d)
+    samples.iter().copied().sum()
 }
 
 fn summarize(name: &'static str, wall: Duration, mut samples: Vec<Duration>) -> PhaseStats {
@@ -145,16 +157,21 @@ fn print_row(stats: &PhaseStats) {
 struct ClaimLedger {
     seen_epochs: HashMap<String, Vec<i128>>,
     active_claims: HashSet<String>,
+    completed_items: HashSet<String>,
+    dependent_tasks_claimed: HashSet<String>,
     double_claims: usize,
     total_claims: usize,
-    dag_dependents_claimed: usize,
 }
 
 impl ClaimLedger {
     fn record_claim(&mut self, item: &str, epoch: i128) {
+        assert!(
+            !self.completed_items.contains(item),
+            "completed item {item} was claimed again"
+        );
         self.total_claims += 1;
         if task_stage(item) > 0 {
-            self.dag_dependents_claimed += 1;
+            self.dependent_tasks_claimed.insert(item.to_string());
         }
         if !self.active_claims.insert(item.to_string()) {
             self.double_claims += 1;
@@ -167,6 +184,7 @@ impl ClaimLedger {
 
     fn record_complete(&mut self, item: &str) {
         self.active_claims.remove(item);
+        self.completed_items.insert(item.to_string());
     }
 
     fn record_expiry(&mut self, item: &str) {
@@ -174,14 +192,50 @@ impl ClaimLedger {
     }
 
     fn epochs_strictly_monotonic(&self) -> bool {
-        self.seen_epochs
-            .values()
-            .all(|epochs| epochs.windows(2).all(|pair| pair[1] > pair[0]))
+        self.seen_epochs.values().all(|epochs| {
+            !epochs.is_empty() && epochs[0] >= 1 && epochs.windows(2).all(|pair| pair[1] > pair[0])
+        })
     }
 }
 
+/// Replay committed, sequence-ordered history events to verify that no task is
+/// ever claimed after completion and no dependent is claimed before every DAG
+/// prerequisite has completed.
+fn verify_history_dag_order(events: &[Event], completed: &mut HashSet<String>) -> usize {
+    let mut violations = 0usize;
+    for event in events {
+        match event.kind.as_str() {
+            "claimed" | "taken_over" => {
+                if completed.contains(&event.item) {
+                    violations += 1;
+                }
+                let idx = task_index(&event.item);
+                for prereq in prerequisites(idx) {
+                    if !completed.contains(&prereq) {
+                        violations += 1;
+                    }
+                }
+            }
+            "completed" => {
+                completed.insert(event.item.clone());
+            }
+            _ => {}
+        }
+    }
+    violations
+}
+
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let dir = std::env::temp_dir().join(format!("dibs-bench-10k-{}", std::process::id()));
+    let unique_nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_nanos());
+    let dir = std::env::temp_dir().join(format!(
+        "dibs-bench-10k-{}-{unique_nanos}",
+        std::process::id()
+    ));
+    if dir.exists() {
+        std::fs::remove_dir_all(&dir)?;
+    }
     std::fs::create_dir_all(&dir)?;
     let _cleanup = RemoveDirOnDrop(dir.clone());
 
@@ -366,9 +420,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         );
         stale_refusal_samples.push(f0.elapsed());
         assert!(
-            stale_res.is_err(),
-            "stale completion on {} must be refused",
-            old_grant.item
+            matches!(stale_res, Err(Error::Refusal(_))),
+            "stale completion on {} must be refused with Error::Refusal, got {:?}",
+            old_grant.item,
+            stale_res
         );
         stale_refusals += 1;
 
@@ -405,6 +460,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // Phase 5, history compaction and post-compaction performance.
     let pre_compact_bytes = std::fs::metadata(&registry_path)?.len();
     let history_before = registry.history(None)?;
+    let mut hist_completed = HashSet::new();
+    let mut dag_order_violations = verify_history_dag_order(&history_before, &mut hist_completed);
+
     let last_seq = history_before
         .last()
         .map(|ev| ev.seq as u64)
@@ -470,21 +528,36 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         post_complete_samples,
     );
 
+    let history_after = registry.history(None)?;
+    dag_order_violations += verify_history_dag_order(&history_after, &mut hist_completed);
+
     let ledger = ledger.lock().expect("ledger lock");
+    assert_eq!(ledger.total_claims, EXPECTED_TOTAL_CLAIMS);
     assert_eq!(ledger.double_claims, 0, "double claim detected");
+    assert_eq!(
+        dag_order_violations, 0,
+        "DAG prerequisite ordering violation detected"
+    );
     assert!(
         ledger.epochs_strictly_monotonic(),
-        "fencing epochs must be strictly monotonic"
+        "fencing epochs must start at >= 1 and remain strictly monotonic"
     );
     assert_eq!(stale_refusals, TAKEOVER_COUNT);
     assert!(
-        ledger.dag_dependents_claimed > 0,
-        "at least one DAG dependent must unblock and be claimed"
+        !ledger.dependent_tasks_claimed.is_empty(),
+        "at least one distinct DAG dependent must unblock and be claimed"
     );
 
-    let offer_ops_per_sec = TASK_COUNT as f64 / offer_elapsed.as_secs_f64();
-    let compact_events_per_sec =
-        compact_summary.archived_count as f64 / compact_elapsed.as_secs_f64();
+    let offer_ops_per_sec = if offer_elapsed.as_secs_f64() > 0.0 {
+        TASK_COUNT as f64 / offer_elapsed.as_secs_f64()
+    } else {
+        0.0
+    };
+    let compact_events_per_sec = if compact_elapsed.as_secs_f64() > 0.0 {
+        compact_summary.archived_count as f64 / compact_elapsed.as_secs_f64()
+    } else {
+        0.0
+    };
 
     println!("dibs 10,000-task swarm benchmark");
     println!("tasks_offered={TASK_COUNT} dag_edges={dag_edges} workers={WORKER_COUNT}");
@@ -533,9 +606,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         percentile_ms(&d_vec, 0.99),
     );
     println!(
-        "invariants claims_accounted={} dag_dependents_claimed={} double_claims={} monotonic_epochs={} stale_completions_refused={}",
+        "invariants claims_accounted={} dag_dependents_claimed={} dag_order_violations={} double_claims={} monotonic_epochs={} stale_completions_refused={}",
         ledger.total_claims,
-        ledger.dag_dependents_claimed,
+        ledger.dependent_tasks_claimed.len(),
+        dag_order_violations,
         ledger.double_claims,
         ledger.epochs_strictly_monotonic(),
         stale_refusals

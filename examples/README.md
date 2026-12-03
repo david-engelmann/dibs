@@ -11,7 +11,7 @@ Each example runs from a clone and uses a throwaway registry, so it leaves nothi
 
 With `dibs` installed on `PATH`, the two shell examples run without the `DIBS` variable.
 
-The output of `first_claim` and `worker_loop.sh` is the same on every run. The workload counts and safety invariants of `benchmark_10k` repeat on every run while timings vary with host hardware and disk speed, as documented in [docs/BENCHMARKS.md](../docs/BENCHMARKS.md). The output of `quickstart.sh` carries a fresh token and the current time on every run, in the shape below.
+The output of `first_claim` and `worker_loop.sh` is the same on every run. The fixed workload counts, deterministic byte counts, and safety invariants of `benchmark_10k` repeat on every run while timings and the exact count of distinct `dag_dependents_claimed` vary with host speed and Phase 3 thread scheduling, as documented in [docs/BENCHMARKS.md](../docs/BENCHMARKS.md). The output of `quickstart.sh` carries a fresh token and the current time on every run, in the shape below.
 
 ```
 offered write-docs
