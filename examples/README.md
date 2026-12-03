@@ -5,12 +5,13 @@ Each example runs from a clone and uses a throwaway registry, so it leaves nothi
 | Example | What it shows | Run it |
 | --- | --- | --- |
 | [first_claim.rs](first_claim.rs) | Two threads racing `claim_next`, a lapsed lease taken over at a higher epoch, and the old holder's late `complete` refused, using the Rust library with fixed instants | `cargo run --example first_claim` |
+| [benchmark_10k.rs](benchmark_10k.rs) | Deterministic ten thousand task multi-worker swarm benchmark covering batch offer, DAG unblocking, concurrent claims, takeovers, `board`, and `compact` | `cargo run --release --example benchmark_10k` |
 | [quickstart.sh](quickstart.sh) | Offer, claim, board, renew, complete, and history with the command line | `cargo build && DIBS=target/debug/dibs sh examples/quickstart.sh` |
 | [worker_loop.sh](worker_loop.sh) | One worker draining a dependency graph with `claim-next` and `complete` | `cargo build && DIBS=target/debug/dibs sh examples/worker_loop.sh` |
 
 With `dibs` installed on `PATH`, the two shell examples run without the `DIBS` variable.
 
-The output of `first_claim` and `worker_loop.sh` is the same on every run. The output of `quickstart.sh` carries a fresh token and the current time on every run, in the shape below.
+The output of `first_claim` and `worker_loop.sh` is the same on every run. The workload counts and safety invariants of `benchmark_10k` repeat on every run while timings vary with host hardware and disk speed, as documented in [docs/BENCHMARKS.md](../docs/BENCHMARKS.md). The output of `quickstart.sh` carries a fresh token and the current time on every run, in the shape below.
 
 ```
 offered write-docs

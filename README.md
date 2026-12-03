@@ -26,7 +26,7 @@ carol's late complete is refused, exit 1, item 'water-plants' is held by 'dave',
 8 completed holder=dave epoch=2
 ```
 
-The example fixes every instant, so this output repeats exactly on every run. Cargo prints its build lines on stderr, and they are left out here. The bearer tokens the claims return are random and the example never prints them. The source is [examples/first_claim.rs](examples/first_claim.rs), and [examples/](examples/README.md) holds two more runnable walkthroughs for the command line.
+The example fixes every instant, so this output repeats exactly on every run. Cargo prints its build lines on stderr, and they are left out here. The bearer tokens the claims return are random and the example never prints them. The source is [examples/first_claim.rs](examples/first_claim.rs), and [examples/](examples/README.md) holds two runnable walkthroughs for the command line alongside [examples/benchmark_10k.rs](examples/benchmark_10k.rs), a reproducible ten thousand task swarm benchmark.
 
 ## Scope
 
@@ -60,6 +60,7 @@ Dibs sits beside six sibling tools for running agents in parallel.
 | --- | --- |
 | [docs/README.md](docs/README.md) | The documentation index |
 | [docs/GUIDE.md](docs/GUIDE.md) | Writing a worker loop, renewing long tasks, takeovers and fencing, and exit codes |
+| [docs/BENCHMARKS.md](docs/BENCHMARKS.md) | Reproducible ten thousand task swarm benchmark methodology and reference results |
 | [examples/README.md](examples/README.md) | The runnable examples and how to run each one |
 | [CONTRACT.md](CONTRACT.md) | The protocol obligations every surface is held to |
 | [ROADMAP.md](ROADMAP.md) | The landed and planned slices |
