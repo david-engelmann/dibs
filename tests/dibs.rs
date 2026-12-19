@@ -2319,6 +2319,102 @@ fn cli_round_trip_and_exit_codes() {
 }
 
 #[test]
+fn cli_unambiguous_prefixes_carry_a_claim() {
+    let dir = temp_dir("cli-prefix-claim");
+    let path = dir.join("registry.json");
+    let path = path.to_str().unwrap();
+    run_cli(&["--registry", path, "offer", "task-one"], 0);
+    // The claim is carried on abbreviated long options alone, the
+    // holder and time to live options shortened to unambiguous
+    // prefixes, and the granted output stands as a full claim
+    // prints it. A parser that refused every prefix would turn
+    // each abbreviation into an unrecognized extra at exit 2.
+    let claimed = run_cli(
+        &[
+            "--registry",
+            path,
+            "claim",
+            "task-one",
+            "--hold",
+            "agent-a",
+            "--tt",
+            "600",
+        ],
+        0,
+    );
+    let lines: Vec<&str> = claimed.stdout.lines().collect();
+    assert_eq!(lines.len(), 3);
+    assert!(lines[0].starts_with("token "));
+    assert_eq!(lines[1], "epoch 1");
+    assert!(lines[2].starts_with("expires_at "));
+}
+
+#[test]
+fn cli_ambiguous_prefix_names_both_candidates_and_changes_nothing() {
+    let dir = temp_dir("cli-prefix-ambiguous");
+    let path = dir.join("registry.json");
+    let path = path.to_str().unwrap();
+    run_cli(&["--registry", path, "offer", "task-one"], 0);
+    run_cli(
+        &[
+            "--registry",
+            path,
+            "claim",
+            "task-one",
+            "--holder",
+            "agent-a",
+            "--ttl",
+            "600",
+        ],
+        0,
+    );
+    let before = std::fs::read(path).unwrap();
+    // The renew parser's token --t matches both its token option
+    // and its time to live option, so the drive refuses at exit 2
+    // with the ambiguous message naming both candidates, and the
+    // registry bytes stand unchanged. A parser that took the
+    // first candidate would run the renew under the wrong option
+    // and answer at another exit entirely.
+    let refused = run_cli(
+        &[
+            "--registry",
+            path,
+            "renew",
+            "task-one",
+            "--holder",
+            "agent-a",
+            "--t",
+            "some-token",
+            "--epoch",
+            "1",
+            "--ttl",
+            "60",
+        ],
+        2,
+    );
+    assert!(refused
+        .stderr
+        .contains("dibs renew: error: ambiguous option: --t could match --token, --ttl"));
+    assert_eq!(refused.stdout, "");
+    assert_eq!(std::fs::read(path).unwrap(), before);
+}
+
+#[test]
+fn cli_top_level_registry_prefix_in_equals_form() {
+    let dir = temp_dir("cli-prefix-equals");
+    let path = dir.join("registry.json");
+    let path = path.to_str().unwrap();
+    // The registry option shortened with its value attached, at
+    // the top level before the subcommand, resolves as the full
+    // option in equals form does.
+    let reg = format!("--reg={path}");
+    let offered = run_cli(&[reg.as_str(), "offer", "task-one"], 0);
+    assert_eq!(offered.stdout, "offered task-one\n");
+    let board = run_cli(&[reg.as_str(), "board"], 0);
+    assert_eq!(board.stdout, "task-one open epoch=0\n");
+}
+
+#[test]
 fn cli_integer_arguments_take_the_python_grammar() {
     let dir = temp_dir("cli-unicode-int");
     let path = dir.join("registry.json");
