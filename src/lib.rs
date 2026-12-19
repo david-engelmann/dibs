@@ -4725,15 +4725,20 @@ impl Registry {
         item.expires_at = None;
     }
 
-    /// End the standing lease early and return the item to open.
-    pub fn release(
+    /// Perform the standing body release and complete share, the
+    /// validations and the mutation that takes the standing lease,
+    /// checks possession, ends the lease under the closing status
+    /// of the given ending, and appends the event of its kind.
+    fn end_standing_lease(
         &self,
         item_id: &str,
         holder: &str,
         token: &str,
         epoch: i128,
         now: &Instant,
+        ending: (&str, &str),
     ) -> Result<()> {
+        let (closing_status, event_kind) = ending;
         validate_name_str(item_id, "item")?;
         validate_name_str(holder, "holder")?;
         validate_now(now)?;
@@ -4743,10 +4748,10 @@ impl Registry {
             check_possession(item, holder, token, &Value::Int(epoch))?;
             Self::ensure_seq_capacity(document, 1)?;
             let standing_epoch = item.epoch;
-            Self::end_lease(&mut document.items[index].core, "open");
+            Self::end_lease(&mut document.items[index].core, closing_status);
             Self::append_event(
                 document,
-                "released",
+                event_kind,
                 item_id,
                 Some(holder),
                 now,
@@ -4755,6 +4760,18 @@ impl Registry {
             );
             Ok(())
         })
+    }
+
+    /// End the standing lease early and return the item to open.
+    pub fn release(
+        &self,
+        item_id: &str,
+        holder: &str,
+        token: &str,
+        epoch: i128,
+        now: &Instant,
+    ) -> Result<()> {
+        self.end_standing_lease(item_id, holder, token, epoch, now, ("open", "released"))
     }
 
     /// Mark the item done under its standing lease. Completion is
@@ -4767,27 +4784,14 @@ impl Registry {
         epoch: i128,
         now: &Instant,
     ) -> Result<()> {
-        validate_name_str(item_id, "item")?;
-        validate_name_str(holder, "holder")?;
-        validate_now(now)?;
-        self.mutate(|document| {
-            let (index, _) = Self::standing_lease_index(document, item_id, now)?;
-            let item = &document.items[index].core;
-            check_possession(item, holder, token, &Value::Int(epoch))?;
-            Self::ensure_seq_capacity(document, 1)?;
-            let standing_epoch = item.epoch;
-            Self::end_lease(&mut document.items[index].core, "completed");
-            Self::append_event(
-                document,
-                "completed",
-                item_id,
-                Some(holder),
-                now,
-                standing_epoch,
-                None,
-            );
-            Ok(())
-        })
+        self.end_standing_lease(
+            item_id,
+            holder,
+            token,
+            epoch,
+            now,
+            ("completed", "completed"),
+        )
     }
 
     /// Reset an exhausted item back to open with takeover_count 0
