@@ -357,6 +357,19 @@ fn invalid_name_message(kind: &str, value: &Value) -> Error {
     ))
 }
 
+fn invalid_note_message() -> Error {
+    Error::InvalidRequest(format!(
+        "invalid note, use a string of at most {NOTE_MAX} characters"
+    ))
+}
+
+fn item_not_found_message(item_id: &str) -> Error {
+    Error::NotFound(format!(
+        "item {} does not stand in the backlog",
+        py_repr(item_id)
+    ))
+}
+
 /// Refuse any item id or holder id outside the protocol name
 /// rule, and return the name when it stands. The kind names the
 /// role the message names, item or holder.
@@ -396,10 +409,11 @@ fn validate_ttl_i64(ttl: i64) -> Result<i64> {
 /// bound in characters, and return it when it stands.
 pub fn validate_note(value: &Value) -> Result<String> {
     match value {
-        Value::Str(text) if text.chars().count() <= NOTE_MAX => Ok(text.clone()),
-        _ => Err(Error::InvalidRequest(format!(
-            "invalid note, use a string of at most {NOTE_MAX} characters"
-        ))),
+        Value::Str(text) => {
+            validate_note_str(text)?;
+            Ok(text.clone())
+        }
+        _ => Err(invalid_note_message()),
     }
 }
 
@@ -407,9 +421,7 @@ fn validate_note_str(note: &str) -> Result<()> {
     if note.chars().count() <= NOTE_MAX {
         Ok(())
     } else {
-        Err(Error::InvalidRequest(format!(
-            "invalid note, use a string of at most {NOTE_MAX} characters"
-        )))
+        Err(invalid_note_message())
     }
 }
 
@@ -1099,15 +1111,20 @@ pub fn parse_instant(text: &str) -> std::result::Result<Instant, ()> {
 /// Parse a stored instant field, raising the corruption error of
 /// the case that fails, exactly as the Python reader raised it.
 fn parse_stored_instant(value: &Value) -> Result<Instant> {
-    let text = match value {
-        Value::Str(text) => text,
-        other => {
-            return Err(corrupt(format!(
-                "an instant field holds {} instead of text",
-                py_repr_value(other)
-            )))
-        }
-    };
+    match value {
+        Value::Str(text) => parse_stored_instant_text(text),
+        other => Err(corrupt(format!(
+            "an instant field holds {} instead of text",
+            py_repr_value(other)
+        ))),
+    }
+}
+
+/// Parse a stored instant held as text, raising the corruption
+/// error of the case that fails. The lease liveness judgement
+/// calls this entry on the stored expiry directly, so no cloned
+/// value stands between the stored text and its parse.
+fn parse_stored_instant_text(text: &str) -> Result<Instant> {
     match parse_instant(text) {
         Err(()) => Err(corrupt(format!(
             "an instant field holds unparseable text {}",
@@ -4199,14 +4216,22 @@ impl Registry {
     }
 
     fn lease_live(item: &Item, now: &Instant) -> Result<bool> {
+        Ok(Self::lease_expiry(item)?.is_some_and(|expires| *now < expires))
+    }
+
+    /// Answer the standing expiry of a claimed item as the instant
+    /// its stored text parses to, or nothing where the item holds
+    /// no lease or no expiry. The parse is the liveness judgement's
+    /// own parse, so a caller that needs the expiry value beside
+    /// the judgement takes it from this one pass.
+    fn lease_expiry(item: &Item) -> Result<Option<Instant>> {
         if item.status != "claimed" {
-            return Ok(false);
+            return Ok(None);
         }
-        let expires = match &item.expires_at {
-            Some(text) => parse_stored_instant(&Value::Str(text.clone()))?,
-            None => return Ok(false),
-        };
-        Ok(*now < expires)
+        match &item.expires_at {
+            Some(text) => Ok(Some(parse_stored_instant_text(text)?)),
+            None => Ok(None),
+        }
     }
 
     fn completed_set(document: &RegistryDoc) -> HashSet<&str> {
@@ -4280,19 +4305,18 @@ impl Registry {
         })
     }
 
-    fn standing_lease_index(document: &RegistryDoc, item_id: &str, now: &Instant) -> Result<usize> {
+    fn standing_lease_index(
+        document: &RegistryDoc,
+        item_id: &str,
+        now: &Instant,
+    ) -> Result<(usize, Instant)> {
         let index = match document
             .items
             .iter()
             .position(|item| item.core.id == item_id)
         {
             Some(index) => index,
-            None => {
-                return Err(Error::NotFound(format!(
-                    "item {} does not stand in the backlog",
-                    py_repr(item_id)
-                )))
-            }
+            None => return Err(item_not_found_message(item_id)),
         };
         let item = &document.items[index].core;
         if item.status == "completed" {
@@ -4307,13 +4331,16 @@ impl Registry {
                 py_repr(item_id)
             )));
         }
-        if !Self::lease_live(item, now)? {
-            return Err(Error::Refusal(format!(
-                "the lease on item {} has expired and no longer stands",
-                py_repr(item_id)
-            )));
-        }
-        Ok(index)
+        let expires = match Self::lease_expiry(item)? {
+            Some(expires) if *now < expires => expires,
+            _ => {
+                return Err(Error::Refusal(format!(
+                    "the lease on item {} has expired and no longer stands",
+                    py_repr(item_id)
+                )))
+            }
+        };
+        Ok((index, expires))
     }
 
     fn validate_and_normalize_spec(spec: &OfferSpec) -> Result<OfferSpec> {
@@ -4556,12 +4583,7 @@ impl Registry {
                 .position(|item| item.core.id == item_id)
             {
                 Some(index) => index,
-                None => {
-                    return Err(Error::NotFound(format!(
-                        "item {} does not stand in the backlog",
-                        py_repr(item_id)
-                    )))
-                }
+                None => return Err(item_not_found_message(item_id)),
             };
             if document.items[index].core.status == "completed" {
                 return Err(Error::Refusal(format!(
@@ -4677,11 +4699,9 @@ impl Registry {
         let ttl = validate_ttl_i64(ttl)?;
         validate_now(now)?;
         self.mutate(|document| {
-            let index = Self::standing_lease_index(document, item_id, now)?;
+            let (index, standing) = Self::standing_lease_index(document, item_id, now)?;
             let item = &document.items[index].core;
             check_possession(item, holder, token, &Value::Int(epoch))?;
-            let standing =
-                parse_stored_instant(&Value::Str(item.expires_at.clone().unwrap_or_default()))?;
             let expires = expiry_after(&standing, ttl)?;
             Self::ensure_seq_capacity(document, 1)?;
             let rendered = format_instant(&expires);
@@ -4707,6 +4727,43 @@ impl Registry {
         item.expires_at = None;
     }
 
+    /// Perform the body that release and complete share. Validate
+    /// the names and the instant, take the standing lease, check
+    /// possession, end the lease under the closing status of the
+    /// given ending, and append the event of its kind.
+    fn end_standing_lease(
+        &self,
+        item_id: &str,
+        holder: &str,
+        token: &str,
+        epoch: i128,
+        now: &Instant,
+        ending: (&str, &str),
+    ) -> Result<()> {
+        let (closing_status, event_kind) = ending;
+        validate_name_str(item_id, "item")?;
+        validate_name_str(holder, "holder")?;
+        validate_now(now)?;
+        self.mutate(|document| {
+            let (index, _) = Self::standing_lease_index(document, item_id, now)?;
+            let item = &document.items[index].core;
+            check_possession(item, holder, token, &Value::Int(epoch))?;
+            Self::ensure_seq_capacity(document, 1)?;
+            let standing_epoch = item.epoch;
+            Self::end_lease(&mut document.items[index].core, closing_status);
+            Self::append_event(
+                document,
+                event_kind,
+                item_id,
+                Some(holder),
+                now,
+                standing_epoch,
+                None,
+            );
+            Ok(())
+        })
+    }
+
     /// End the standing lease early and return the item to open.
     pub fn release(
         &self,
@@ -4716,27 +4773,7 @@ impl Registry {
         epoch: i128,
         now: &Instant,
     ) -> Result<()> {
-        validate_name_str(item_id, "item")?;
-        validate_name_str(holder, "holder")?;
-        validate_now(now)?;
-        self.mutate(|document| {
-            let index = Self::standing_lease_index(document, item_id, now)?;
-            let item = &document.items[index].core;
-            check_possession(item, holder, token, &Value::Int(epoch))?;
-            Self::ensure_seq_capacity(document, 1)?;
-            let standing_epoch = item.epoch;
-            Self::end_lease(&mut document.items[index].core, "open");
-            Self::append_event(
-                document,
-                "released",
-                item_id,
-                Some(holder),
-                now,
-                standing_epoch,
-                None,
-            );
-            Ok(())
-        })
+        self.end_standing_lease(item_id, holder, token, epoch, now, ("open", "released"))
     }
 
     /// Mark the item done under its standing lease. Completion is
@@ -4749,27 +4786,14 @@ impl Registry {
         epoch: i128,
         now: &Instant,
     ) -> Result<()> {
-        validate_name_str(item_id, "item")?;
-        validate_name_str(holder, "holder")?;
-        validate_now(now)?;
-        self.mutate(|document| {
-            let index = Self::standing_lease_index(document, item_id, now)?;
-            let item = &document.items[index].core;
-            check_possession(item, holder, token, &Value::Int(epoch))?;
-            Self::ensure_seq_capacity(document, 1)?;
-            let standing_epoch = item.epoch;
-            Self::end_lease(&mut document.items[index].core, "completed");
-            Self::append_event(
-                document,
-                "completed",
-                item_id,
-                Some(holder),
-                now,
-                standing_epoch,
-                None,
-            );
-            Ok(())
-        })
+        self.end_standing_lease(
+            item_id,
+            holder,
+            token,
+            epoch,
+            now,
+            ("completed", "completed"),
+        )
     }
 
     /// Reset an exhausted item back to open with takeover_count 0
@@ -4779,10 +4803,7 @@ impl Registry {
         validate_now(now)?;
         self.validate_registry_path()?;
         if self.both_registry_and_lock_absent()? {
-            return Err(Error::NotFound(format!(
-                "item {} does not stand in the backlog",
-                py_repr(item_id)
-            )));
+            return Err(item_not_found_message(item_id));
         }
         self.mutate(|document| {
             let index = match document
@@ -4791,12 +4812,7 @@ impl Registry {
                 .position(|item| item.core.id == item_id)
             {
                 Some(index) => index,
-                None => {
-                    return Err(Error::NotFound(format!(
-                        "item {} does not stand in the backlog",
-                        py_repr(item_id)
-                    )))
-                }
+                None => return Err(item_not_found_message(item_id)),
             };
             let live = Self::lease_live(&document.items[index].core, now)?;
             let completed = Self::completed_set(document);
@@ -4920,10 +4936,7 @@ impl Registry {
         validate_now(now)?;
         self.read(|document| {
             let Some(item) = document.items.iter().find(|item| item.core.id == item_id) else {
-                return Err(Error::NotFound(format!(
-                    "item {} does not stand in the backlog",
-                    py_repr(item_id)
-                )));
+                return Err(item_not_found_message(item_id));
             };
             let completed = Self::completed_set(document);
             Self::evaluate_item(item, &completed, now)
@@ -4954,10 +4967,7 @@ impl Registry {
         self.read(|document| {
             if let Some(item_id) = item_id {
                 if !document.items.iter().any(|item| item.core.id == item_id) {
-                    return Err(Error::NotFound(format!(
-                        "item {} does not stand in the backlog",
-                        py_repr(item_id)
-                    )));
+                    return Err(item_not_found_message(item_id));
                 }
             }
             Ok(document

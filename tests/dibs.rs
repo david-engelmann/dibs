@@ -70,6 +70,15 @@ fn assert_not_found<T>(result: dibs::Result<T>) {
     );
 }
 
+fn assert_not_found_message<T>(result: dibs::Result<T>, expected: &str) {
+    let error = expect_error(result);
+    assert!(
+        matches!(error, Error::NotFound(_)),
+        "expected NotFound, got {error:?}"
+    );
+    assert_eq!(error.message(), expected);
+}
+
 fn assert_corrupt<T>(result: dibs::Result<T>) {
     let error = expect_error(result);
     assert!(
@@ -529,12 +538,40 @@ fn open_item_refuses_lease_operations_and_unknown_item_is_not_found() {
     assert_refusal(registry.renew("task-one", "agent-a", "tok", 0, 30, &at(1)));
     assert_refusal(registry.release("task-one", "agent-a", "tok", 0, &at(1)));
     assert_refusal(registry.complete("task-one", "agent-a", "tok", 0, &at(1)));
-    assert_not_found(registry.claim("task-ghost", "agent-a", 60, &at(1)));
-    assert_not_found(registry.renew("task-ghost", "agent-a", "tok", 1, 30, &at(1)));
+    assert_not_found_message(
+        registry.claim("task-ghost", "agent-a", 60, &at(1)),
+        "item 'task-ghost' does not stand in the backlog",
+    );
+    assert_not_found_message(
+        registry.renew("task-ghost", "agent-a", "tok", 1, 30, &at(1)),
+        "item 'task-ghost' does not stand in the backlog",
+    );
     assert_not_found(registry.release("task-ghost", "agent-a", "tok", 1, &at(1)));
     assert_not_found(registry.complete("task-ghost", "agent-a", "tok", 1, &at(1)));
-    assert_not_found(registry.history(Some("task-ghost")));
+    assert_not_found_message(
+        registry.history(Some("task-ghost")),
+        "item 'task-ghost' does not stand in the backlog",
+    );
     assert_refusal(registry.offer("task-one", "a duplicate offer", &at(1)));
+}
+
+#[test]
+fn reset_of_a_missing_item_answers_not_found_at_both_seats() {
+    let dir = temp_dir("reset-ghost");
+    let registry = make_registry(&dir);
+    // The absent-registry precheck answers before any mutation runs.
+    assert_not_found_message(
+        registry.reset("task-ghost", &t0()),
+        "item 'task-ghost' does not stand in the backlog",
+    );
+    registry
+        .offer("task-one", "a synthetic task", &t0())
+        .unwrap();
+    // The mutate arm answers the same sentence on a standing registry.
+    assert_not_found_message(
+        registry.reset("task-ghost", &t0()),
+        "item 'task-ghost' does not stand in the backlog",
+    );
 }
 
 #[test]
@@ -1070,6 +1107,15 @@ fn damage_inconsistent_lease_shapes() {
         Box::new(|doc| doc["items"][0]["status"] = serde_json::json!("paused")),
         Box::new(|doc| doc["items"][0]["token_hash"] = serde_json::Value::Null),
         Box::new(|doc| doc["items"][0]["token_hash"] = serde_json::json!("not-a-hash")),
+        Box::new(|doc| {
+            doc["items"][0]["token_hash"] = serde_json::json!(
+                "0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF"
+            )
+        }),
+        Box::new(|doc| {
+            doc["items"][0]["token_hash"] =
+                serde_json::json!("0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcde")
+        }),
         Box::new(|doc| doc["items"][0]["epoch"] = serde_json::json!(0)),
         Box::new(|doc| doc["items"][0]["id"] = serde_json::json!("Bad Name")),
     ];
@@ -2316,6 +2362,102 @@ fn cli_round_trip_and_exit_codes() {
         0,
     );
     assert_eq!(released.stdout, "released task-one\n");
+}
+
+#[test]
+fn cli_unambiguous_prefixes_carry_a_claim() {
+    let dir = temp_dir("cli-prefix-claim");
+    let path = dir.join("registry.json");
+    let path = path.to_str().unwrap();
+    run_cli(&["--registry", path, "offer", "task-one"], 0);
+    // The claim is carried on abbreviated long options alone, the
+    // holder and time to live options shortened to unambiguous
+    // prefixes, and the granted output stands as a full claim
+    // prints it. A parser that refused every prefix would turn
+    // each abbreviation into an unrecognized extra at exit 2.
+    let claimed = run_cli(
+        &[
+            "--registry",
+            path,
+            "claim",
+            "task-one",
+            "--hold",
+            "agent-a",
+            "--tt",
+            "600",
+        ],
+        0,
+    );
+    let lines: Vec<&str> = claimed.stdout.lines().collect();
+    assert_eq!(lines.len(), 3);
+    assert!(lines[0].starts_with("token "));
+    assert_eq!(lines[1], "epoch 1");
+    assert!(lines[2].starts_with("expires_at "));
+}
+
+#[test]
+fn cli_ambiguous_prefix_names_both_candidates_and_changes_nothing() {
+    let dir = temp_dir("cli-prefix-ambiguous");
+    let path = dir.join("registry.json");
+    let path = path.to_str().unwrap();
+    run_cli(&["--registry", path, "offer", "task-one"], 0);
+    run_cli(
+        &[
+            "--registry",
+            path,
+            "claim",
+            "task-one",
+            "--holder",
+            "agent-a",
+            "--ttl",
+            "600",
+        ],
+        0,
+    );
+    let before = std::fs::read(path).unwrap();
+    // The renew parser's token --t matches both its token option
+    // and its time to live option, so the drive refuses at exit 2
+    // with the ambiguous message naming both candidates, and the
+    // registry bytes stand unchanged. A parser that took the
+    // first candidate would run the renew under the wrong option
+    // and answer at another exit entirely.
+    let refused = run_cli(
+        &[
+            "--registry",
+            path,
+            "renew",
+            "task-one",
+            "--holder",
+            "agent-a",
+            "--t",
+            "some-token",
+            "--epoch",
+            "1",
+            "--ttl",
+            "60",
+        ],
+        2,
+    );
+    assert!(refused
+        .stderr
+        .contains("dibs renew: error: ambiguous option: --t could match --token, --ttl"));
+    assert_eq!(refused.stdout, "");
+    assert_eq!(std::fs::read(path).unwrap(), before);
+}
+
+#[test]
+fn cli_top_level_registry_prefix_in_equals_form() {
+    let dir = temp_dir("cli-prefix-equals");
+    let path = dir.join("registry.json");
+    let path = path.to_str().unwrap();
+    // The registry option shortened with its value attached, at
+    // the top level before the subcommand, resolves as the full
+    // option in equals form does.
+    let reg = format!("--reg={path}");
+    let offered = run_cli(&[reg.as_str(), "offer", "task-one"], 0);
+    assert_eq!(offered.stdout, "offered task-one\n");
+    let board = run_cli(&[reg.as_str(), "board"], 0);
+    assert_eq!(board.stdout, "task-one open epoch=0\n");
 }
 
 #[test]
