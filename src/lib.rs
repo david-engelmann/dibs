@@ -4727,10 +4727,10 @@ impl Registry {
         item.expires_at = None;
     }
 
-    /// Perform the standing body release and complete share, the
-    /// validations and the mutation that takes the standing lease,
-    /// checks possession, ends the lease under the closing status
-    /// of the given ending, and appends the event of its kind.
+    /// Perform the body that release and complete share. Validate
+    /// the names and the instant, take the standing lease, check
+    /// possession, end the lease under the closing status of the
+    /// given ending, and append the event of its kind.
     fn end_standing_lease(
         &self,
         item_id: &str,
