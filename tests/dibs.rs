@@ -1070,6 +1070,15 @@ fn damage_inconsistent_lease_shapes() {
         Box::new(|doc| doc["items"][0]["status"] = serde_json::json!("paused")),
         Box::new(|doc| doc["items"][0]["token_hash"] = serde_json::Value::Null),
         Box::new(|doc| doc["items"][0]["token_hash"] = serde_json::json!("not-a-hash")),
+        Box::new(|doc| {
+            doc["items"][0]["token_hash"] = serde_json::json!(
+                "0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF"
+            )
+        }),
+        Box::new(|doc| {
+            doc["items"][0]["token_hash"] =
+                serde_json::json!("0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcde")
+        }),
         Box::new(|doc| doc["items"][0]["epoch"] = serde_json::json!(0)),
         Box::new(|doc| doc["items"][0]["id"] = serde_json::json!("Bad Name")),
     ];
