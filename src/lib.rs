@@ -4204,14 +4204,22 @@ impl Registry {
     }
 
     fn lease_live(item: &Item, now: &Instant) -> Result<bool> {
+        Ok(Self::lease_expiry(item)?.is_some_and(|expires| *now < expires))
+    }
+
+    /// Answer the standing expiry of a claimed item as the instant
+    /// its stored text parses to, or nothing where the item holds
+    /// no lease or no expiry. The parse is the liveness judgement's
+    /// own parse, so a caller that needs the expiry value beside
+    /// the judgement takes it from this one pass.
+    fn lease_expiry(item: &Item) -> Result<Option<Instant>> {
         if item.status != "claimed" {
-            return Ok(false);
+            return Ok(None);
         }
-        let expires = match &item.expires_at {
-            Some(text) => parse_stored_instant_text(text)?,
-            None => return Ok(false),
-        };
-        Ok(*now < expires)
+        match &item.expires_at {
+            Some(text) => Ok(Some(parse_stored_instant_text(text)?)),
+            None => Ok(None),
+        }
     }
 
     fn completed_set(document: &RegistryDoc) -> HashSet<&str> {
@@ -4285,7 +4293,11 @@ impl Registry {
         })
     }
 
-    fn standing_lease_index(document: &RegistryDoc, item_id: &str, now: &Instant) -> Result<usize> {
+    fn standing_lease_index(
+        document: &RegistryDoc,
+        item_id: &str,
+        now: &Instant,
+    ) -> Result<(usize, Instant)> {
         let index = match document
             .items
             .iter()
@@ -4312,13 +4324,16 @@ impl Registry {
                 py_repr(item_id)
             )));
         }
-        if !Self::lease_live(item, now)? {
-            return Err(Error::Refusal(format!(
-                "the lease on item {} has expired and no longer stands",
-                py_repr(item_id)
-            )));
-        }
-        Ok(index)
+        let expires = match Self::lease_expiry(item)? {
+            Some(expires) if *now < expires => expires,
+            _ => {
+                return Err(Error::Refusal(format!(
+                    "the lease on item {} has expired and no longer stands",
+                    py_repr(item_id)
+                )))
+            }
+        };
+        Ok((index, expires))
     }
 
     fn validate_and_normalize_spec(spec: &OfferSpec) -> Result<OfferSpec> {
@@ -4682,11 +4697,9 @@ impl Registry {
         let ttl = validate_ttl_i64(ttl)?;
         validate_now(now)?;
         self.mutate(|document| {
-            let index = Self::standing_lease_index(document, item_id, now)?;
+            let (index, standing) = Self::standing_lease_index(document, item_id, now)?;
             let item = &document.items[index].core;
             check_possession(item, holder, token, &Value::Int(epoch))?;
-            let standing =
-                parse_stored_instant(&Value::Str(item.expires_at.clone().unwrap_or_default()))?;
             let expires = expiry_after(&standing, ttl)?;
             Self::ensure_seq_capacity(document, 1)?;
             let rendered = format_instant(&expires);
@@ -4725,7 +4738,7 @@ impl Registry {
         validate_name_str(holder, "holder")?;
         validate_now(now)?;
         self.mutate(|document| {
-            let index = Self::standing_lease_index(document, item_id, now)?;
+            let (index, _) = Self::standing_lease_index(document, item_id, now)?;
             let item = &document.items[index].core;
             check_possession(item, holder, token, &Value::Int(epoch))?;
             Self::ensure_seq_capacity(document, 1)?;
@@ -4758,7 +4771,7 @@ impl Registry {
         validate_name_str(holder, "holder")?;
         validate_now(now)?;
         self.mutate(|document| {
-            let index = Self::standing_lease_index(document, item_id, now)?;
+            let (index, _) = Self::standing_lease_index(document, item_id, now)?;
             let item = &document.items[index].core;
             check_possession(item, holder, token, &Value::Int(epoch))?;
             Self::ensure_seq_capacity(document, 1)?;
