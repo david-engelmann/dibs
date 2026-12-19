@@ -1099,15 +1099,20 @@ pub fn parse_instant(text: &str) -> std::result::Result<Instant, ()> {
 /// Parse a stored instant field, raising the corruption error of
 /// the case that fails, exactly as the Python reader raised it.
 fn parse_stored_instant(value: &Value) -> Result<Instant> {
-    let text = match value {
-        Value::Str(text) => text,
-        other => {
-            return Err(corrupt(format!(
-                "an instant field holds {} instead of text",
-                py_repr_value(other)
-            )))
-        }
-    };
+    match value {
+        Value::Str(text) => parse_stored_instant_text(text),
+        other => Err(corrupt(format!(
+            "an instant field holds {} instead of text",
+            py_repr_value(other)
+        ))),
+    }
+}
+
+/// Parse a stored instant held as text, raising the corruption
+/// error of the case that fails. The lease liveness judgement
+/// calls this entry on the stored expiry directly, so no cloned
+/// value stands between the stored text and its parse.
+fn parse_stored_instant_text(text: &str) -> Result<Instant> {
     match parse_instant(text) {
         Err(()) => Err(corrupt(format!(
             "an instant field holds unparseable text {}",
@@ -4203,7 +4208,7 @@ impl Registry {
             return Ok(false);
         }
         let expires = match &item.expires_at {
-            Some(text) => parse_stored_instant(&Value::Str(text.clone()))?,
+            Some(text) => parse_stored_instant_text(text)?,
             None => return Ok(false),
         };
         Ok(*now < expires)
