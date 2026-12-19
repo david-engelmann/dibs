@@ -70,6 +70,15 @@ fn assert_not_found<T>(result: dibs::Result<T>) {
     );
 }
 
+fn assert_not_found_message<T>(result: dibs::Result<T>, expected: &str) {
+    let error = expect_error(result);
+    assert!(
+        matches!(error, Error::NotFound(_)),
+        "expected NotFound, got {error:?}"
+    );
+    assert_eq!(error.message(), expected);
+}
+
 fn assert_corrupt<T>(result: dibs::Result<T>) {
     let error = expect_error(result);
     assert!(
@@ -529,12 +538,40 @@ fn open_item_refuses_lease_operations_and_unknown_item_is_not_found() {
     assert_refusal(registry.renew("task-one", "agent-a", "tok", 0, 30, &at(1)));
     assert_refusal(registry.release("task-one", "agent-a", "tok", 0, &at(1)));
     assert_refusal(registry.complete("task-one", "agent-a", "tok", 0, &at(1)));
-    assert_not_found(registry.claim("task-ghost", "agent-a", 60, &at(1)));
-    assert_not_found(registry.renew("task-ghost", "agent-a", "tok", 1, 30, &at(1)));
+    assert_not_found_message(
+        registry.claim("task-ghost", "agent-a", 60, &at(1)),
+        "item 'task-ghost' does not stand in the backlog",
+    );
+    assert_not_found_message(
+        registry.renew("task-ghost", "agent-a", "tok", 1, 30, &at(1)),
+        "item 'task-ghost' does not stand in the backlog",
+    );
     assert_not_found(registry.release("task-ghost", "agent-a", "tok", 1, &at(1)));
     assert_not_found(registry.complete("task-ghost", "agent-a", "tok", 1, &at(1)));
-    assert_not_found(registry.history(Some("task-ghost")));
+    assert_not_found_message(
+        registry.history(Some("task-ghost")),
+        "item 'task-ghost' does not stand in the backlog",
+    );
     assert_refusal(registry.offer("task-one", "a duplicate offer", &at(1)));
+}
+
+#[test]
+fn reset_of_a_missing_item_answers_not_found_at_both_seats() {
+    let dir = temp_dir("reset-ghost");
+    let registry = make_registry(&dir);
+    // The absent-registry precheck answers before any mutation runs.
+    assert_not_found_message(
+        registry.reset("task-ghost", &t0()),
+        "item 'task-ghost' does not stand in the backlog",
+    );
+    registry
+        .offer("task-one", "a synthetic task", &t0())
+        .unwrap();
+    // The mutate arm answers the same sentence on a standing registry.
+    assert_not_found_message(
+        registry.reset("task-ghost", &t0()),
+        "item 'task-ghost' does not stand in the backlog",
+    );
 }
 
 #[test]
