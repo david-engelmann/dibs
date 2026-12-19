@@ -363,6 +363,13 @@ fn invalid_note_message() -> Error {
     ))
 }
 
+fn item_not_found_message(item_id: &str) -> Error {
+    Error::NotFound(format!(
+        "item {} does not stand in the backlog",
+        py_repr(item_id)
+    ))
+}
+
 /// Refuse any item id or holder id outside the protocol name
 /// rule, and return the name when it stands. The kind names the
 /// role the message names, item or holder.
@@ -4309,12 +4316,7 @@ impl Registry {
             .position(|item| item.core.id == item_id)
         {
             Some(index) => index,
-            None => {
-                return Err(Error::NotFound(format!(
-                    "item {} does not stand in the backlog",
-                    py_repr(item_id)
-                )))
-            }
+            None => return Err(item_not_found_message(item_id)),
         };
         let item = &document.items[index].core;
         if item.status == "completed" {
@@ -4581,12 +4583,7 @@ impl Registry {
                 .position(|item| item.core.id == item_id)
             {
                 Some(index) => index,
-                None => {
-                    return Err(Error::NotFound(format!(
-                        "item {} does not stand in the backlog",
-                        py_repr(item_id)
-                    )))
-                }
+                None => return Err(item_not_found_message(item_id)),
             };
             if document.items[index].core.status == "completed" {
                 return Err(Error::Refusal(format!(
@@ -4806,10 +4803,7 @@ impl Registry {
         validate_now(now)?;
         self.validate_registry_path()?;
         if self.both_registry_and_lock_absent()? {
-            return Err(Error::NotFound(format!(
-                "item {} does not stand in the backlog",
-                py_repr(item_id)
-            )));
+            return Err(item_not_found_message(item_id));
         }
         self.mutate(|document| {
             let index = match document
@@ -4818,12 +4812,7 @@ impl Registry {
                 .position(|item| item.core.id == item_id)
             {
                 Some(index) => index,
-                None => {
-                    return Err(Error::NotFound(format!(
-                        "item {} does not stand in the backlog",
-                        py_repr(item_id)
-                    )))
-                }
+                None => return Err(item_not_found_message(item_id)),
             };
             let live = Self::lease_live(&document.items[index].core, now)?;
             let completed = Self::completed_set(document);
@@ -4947,10 +4936,7 @@ impl Registry {
         validate_now(now)?;
         self.read(|document| {
             let Some(item) = document.items.iter().find(|item| item.core.id == item_id) else {
-                return Err(Error::NotFound(format!(
-                    "item {} does not stand in the backlog",
-                    py_repr(item_id)
-                )));
+                return Err(item_not_found_message(item_id));
             };
             let completed = Self::completed_set(document);
             Self::evaluate_item(item, &completed, now)
@@ -4981,10 +4967,7 @@ impl Registry {
         self.read(|document| {
             if let Some(item_id) = item_id {
                 if !document.items.iter().any(|item| item.core.id == item_id) {
-                    return Err(Error::NotFound(format!(
-                        "item {} does not stand in the backlog",
-                        py_repr(item_id)
-                    )));
+                    return Err(item_not_found_message(item_id));
                 }
             }
             Ok(document
