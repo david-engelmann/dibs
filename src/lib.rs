@@ -357,6 +357,12 @@ fn invalid_name_message(kind: &str, value: &Value) -> Error {
     ))
 }
 
+fn invalid_note_message() -> Error {
+    Error::InvalidRequest(format!(
+        "invalid note, use a string of at most {NOTE_MAX} characters"
+    ))
+}
+
 /// Refuse any item id or holder id outside the protocol name
 /// rule, and return the name when it stands. The kind names the
 /// role the message names, item or holder.
@@ -396,10 +402,11 @@ fn validate_ttl_i64(ttl: i64) -> Result<i64> {
 /// bound in characters, and return it when it stands.
 pub fn validate_note(value: &Value) -> Result<String> {
     match value {
-        Value::Str(text) if text.chars().count() <= NOTE_MAX => Ok(text.clone()),
-        _ => Err(Error::InvalidRequest(format!(
-            "invalid note, use a string of at most {NOTE_MAX} characters"
-        ))),
+        Value::Str(text) => {
+            validate_note_str(text)?;
+            Ok(text.clone())
+        }
+        _ => Err(invalid_note_message()),
     }
 }
 
@@ -407,9 +414,7 @@ fn validate_note_str(note: &str) -> Result<()> {
     if note.chars().count() <= NOTE_MAX {
         Ok(())
     } else {
-        Err(Error::InvalidRequest(format!(
-            "invalid note, use a string of at most {NOTE_MAX} characters"
-        )))
+        Err(invalid_note_message())
     }
 }
 
