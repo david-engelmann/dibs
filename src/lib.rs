@@ -3232,6 +3232,39 @@ fn should_render_v2(document: &RegistryDoc) -> bool {
 
 /// Render a document in dibs-registry/1 when only /1 features
 /// stand, or dibs-registry/2 once promoted (DB-14, DB-21).
+/// Render one array section of the document, the indent 1
+/// key line and then either the empty brackets or the
+/// bracketed walk that indents each element, renders it,
+/// and places a comma after every element but the last.
+/// The one section body the items and history sections
+/// of the rendered document stand on.
+fn render_section<T>(
+    out: &mut String,
+    key: &str,
+    entries: &[T],
+    render: impl Fn(&T, usize, &mut String),
+) {
+    write_indent(out, 1);
+    escape_json_string(key, out);
+    out.push_str(": ");
+    if entries.is_empty() {
+        out.push_str("[]");
+    } else {
+        out.push_str("[\n");
+        let count = entries.len();
+        for (index, entry) in entries.iter().enumerate() {
+            write_indent(out, 2);
+            render(entry, 2, out);
+            if index + 1 < count {
+                out.push(',');
+            }
+            out.push('\n');
+        }
+        write_indent(out, 1);
+        out.push(']');
+    }
+}
+
 fn render_registry_doc(document: &RegistryDoc) -> String {
     let v2 = should_render_v2(document);
     let mut out =
@@ -3252,49 +3285,15 @@ fn render_registry_doc(document: &RegistryDoc) -> String {
         }
         out.push_str(",\n");
     }
-    write_indent(&mut out, 1);
-    escape_json_string("items", &mut out);
-    out.push_str(": ");
-    if document.items.is_empty() {
-        out.push_str("[]");
-    } else {
-        out.push_str("[\n");
-        let count = document.items.len();
-        for (index, item) in document.items.iter().enumerate() {
-            write_indent(&mut out, 2);
-            if v2 {
-                render_item_v2(item, 2, &mut out);
-            } else {
-                render_item(&item.core, 2, &mut out);
-            }
-            if index + 1 < count {
-                out.push(',');
-            }
-            out.push('\n');
+    render_section(&mut out, "items", &document.items, |item, level, out| {
+        if v2 {
+            render_item_v2(item, level, out);
+        } else {
+            render_item(&item.core, level, out);
         }
-        write_indent(&mut out, 1);
-        out.push(']');
-    }
+    });
     out.push_str(",\n");
-    write_indent(&mut out, 1);
-    escape_json_string("history", &mut out);
-    out.push_str(": ");
-    if document.history.is_empty() {
-        out.push_str("[]");
-    } else {
-        out.push_str("[\n");
-        let count = document.history.len();
-        for (index, event) in document.history.iter().enumerate() {
-            write_indent(&mut out, 2);
-            render_event(event, 2, &mut out);
-            if index + 1 < count {
-                out.push(',');
-            }
-            out.push('\n');
-        }
-        write_indent(&mut out, 1);
-        out.push(']');
-    }
+    render_section(&mut out, "history", &document.history, render_event);
     out.push_str("\n}");
     out
 }
