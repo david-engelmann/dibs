@@ -5696,10 +5696,12 @@ impl Registry {
                 if !tags.iter().all(|req| item.tags.binary_search(req).is_ok()) {
                     continue;
                 }
-                let detail = Self::evaluate_item(item, &completed, now)?;
-                if detail.effective_status == "open" {
-                    candidates.push((item.priority, index, detail));
+                let live = Self::lease_live(&item.core, now)?;
+                if Self::item_effective_status(item, live, &completed) != "open" {
+                    continue;
                 }
+                let detail = Self::evaluate_item(item, &completed, now)?;
+                candidates.push((item.priority, index, detail));
             }
             candidates.sort_by_key(|(prio, idx, _)| (*prio, *idx));
             Ok(candidates
