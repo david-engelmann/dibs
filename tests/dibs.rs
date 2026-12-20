@@ -1023,6 +1023,14 @@ fn mutated(base: &Path, name: &str, change: impl Fn(&mut serde_json::Value)) -> 
     (directory, serde_json::to_string(&document).unwrap())
 }
 
+fn damage_error(base: &Path, name: &str, change: impl Fn(&mut serde_json::Value)) -> Error {
+    let (directory, text) = mutated(base, name, change);
+    let path = directory.join("registry.json");
+    std::fs::write(&path, text).unwrap();
+    let registry = Registry::new(path);
+    expect_error(registry.board(&at(1)))
+}
+
 #[test]
 fn damage_duplicate_keys_at_any_level() {
     let base = temp_dir("damage-duplicate");
@@ -1072,6 +1080,10 @@ fn damage_wrong_types() {
         Box::new(|doc| doc["items"][0]["status"] = serde_json::json!([])),
         Box::new(|doc| doc["history"][0]["kind"] = serde_json::json!({})),
         Box::new(|doc| doc["history"][0]["seq"] = serde_json::json!("1")),
+        Box::new(|doc| doc["items"][0]["note"] = serde_json::json!(7)),
+        Box::new(|doc| doc["items"][0]["note"] = serde_json::json!("x".repeat(201))),
+        Box::new(|doc| doc["history"][0]["at"] = serde_json::json!("not an instant")),
+        Box::new(|doc| doc["history"][1]["at"] = serde_json::json!("2031-05-04T12:00:00")),
     ];
     for (index, change) in cases.iter().enumerate() {
         let (directory, text) = mutated(&base, &format!("case-{index}"), change);
@@ -1118,11 +1130,27 @@ fn damage_inconsistent_lease_shapes() {
         }),
         Box::new(|doc| doc["items"][0]["epoch"] = serde_json::json!(0)),
         Box::new(|doc| doc["items"][0]["id"] = serde_json::json!("Bad Name")),
+        Box::new(|doc| doc["items"][0]["holder"] = serde_json::json!("Bad Name")),
     ];
     for (index, change) in cases.iter().enumerate() {
         let (directory, text) = mutated(&base, &format!("case-{index}"), change);
         assert_corrupt_and_unchanged(&directory, &text);
     }
+    // The item holder case above breaks the stored name
+    // rule and would also earn the closing chain
+    // disagreement refusal, so the family holding alone
+    // cannot tell which rule refused it. The case asserts
+    // the name rule's own sentence beside that holding, so
+    // the seat pins the rule itself and not only the
+    // refusal.
+    let error = damage_error(&base, "case-name-rule", |doc| {
+        doc["items"][0]["holder"] = serde_json::json!("Bad Name");
+    });
+    assert!(matches!(error, Error::Corrupt(_)), "{error:?}");
+    assert_eq!(
+        error.message(),
+        "the registry is corrupt, an item holds an invalid holder id 'Bad Name'"
+    );
 }
 
 #[test]
@@ -1133,6 +1161,7 @@ fn damage_history_shapes() {
         Box::new(|doc| doc["history"][1]["kind"] = serde_json::json!("stolen")),
         Box::new(|doc| doc["history"][1]["previous_holder"] = serde_json::json!("agent-z")),
         Box::new(|doc| doc["history"][0]["holder"] = serde_json::json!("agent-a")),
+        Box::new(|doc| doc["history"][1]["item"] = serde_json::json!("Bad Name")),
         Box::new(|doc| doc["history"][0]["epoch"] = serde_json::json!(3)),
         Box::new(|doc| {
             let copy = doc["items"][0].clone();
@@ -1143,6 +1172,20 @@ fn damage_history_shapes() {
         let (directory, text) = mutated(&base, &format!("case-{index}"), change);
         assert_corrupt_and_unchanged(&directory, &text);
     }
+    // The event item case above breaks the stored name
+    // rule and would also earn the standing item refusal,
+    // so the family holding alone cannot tell which rule
+    // refused it. The case asserts the name rule's own
+    // sentence beside that holding, so the seat pins the
+    // rule itself and not only the refusal.
+    let error = damage_error(&base, "case-name-rule", |doc| {
+        doc["history"][1]["item"] = serde_json::json!("Bad Name");
+    });
+    assert!(matches!(error, Error::Corrupt(_)), "{error:?}");
+    assert_eq!(
+        error.message(),
+        "the registry is corrupt, a history event holds an invalid item id 'Bad Name'"
+    );
 }
 
 #[test]
@@ -1548,6 +1591,9 @@ fn cross_validation_damage_shapes() {
         }),
         // A takeover names a previous holder who does not stand.
         Box::new(|doc| doc["history"][5]["previous_holder"] = serde_json::json!("agent-z")),
+        // A takeover names a previous holder whose shape
+        // breaks the stored name rule.
+        Box::new(|doc| doc["history"][5]["previous_holder"] = serde_json::json!("Bad Name")),
         // A renew stands where no lease stands.
         Box::new(|doc| doc["history"][4]["kind"] = serde_json::json!("renewed")),
         // A release stands where no lease stands.
@@ -1597,6 +1643,21 @@ fn cross_validation_damage_shapes() {
         let (directory, text) = cross_mutated(&base, &format!("case-{index}"), change);
         assert_corrupt_and_unchanged(&directory, &text);
     }
+    // The takeover case above whose previous holder breaks
+    // the stored name rule would also earn the chain
+    // disagreement refusal, so the family holding alone
+    // cannot tell which rule refused it. The case asserts
+    // the name rule's own sentence beside that holding, so
+    // the seat pins the rule itself and not only the
+    // refusal.
+    let error = cross_error(&base, "case-name-rule", |doc| {
+        doc["history"][5]["previous_holder"] = serde_json::json!("Bad Name");
+    });
+    assert!(matches!(error, Error::Corrupt(_)), "{error:?}");
+    assert_eq!(
+        error.message(),
+        "the registry is corrupt, a history event holds an invalid holder id 'Bad Name'"
+    );
 }
 
 fn cross_error(base: &Path, name: &str, change: impl Fn(&mut serde_json::Value)) -> Error {
@@ -3265,6 +3326,62 @@ fn cli_claim_with_an_unwritable_stdout_exits_1_and_the_lease_stands() {
             board.stdout
         );
         assert!(board.stdout.contains("epoch=1"), "{}", board.stdout);
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn cli_history_with_an_unwritable_stdout_exits_1_without_a_panic() {
+    // The history arm shares the board arm's checked failure
+    // shape (DB-A8), and DB-P55 seats the pin at the history
+    // arm's own seat, where no pin drove it before. The history
+    // prints through the buffered writer DB-P48 seated, so a
+    // stream that refuses the write surfaces at the flush held
+    // across the loop, and a form that let a failed write or a
+    // failed flush on this arm pass would answer exit 0 over a
+    // stream that took nothing, where the standing shape
+    // answers exit 1 with no panic text. The staging mirrors
+    // the board pin beside it, a closed reader pipe everywhere
+    // and /dev/full where the device stands, for the reasons
+    // that pin records.
+    use std::process::Stdio;
+
+    let dir = temp_dir("cli-history-full");
+    let registry = make_registry(&dir);
+    registry
+        .offer("task-one", "a synthetic task", &t0())
+        .unwrap();
+    registry.claim("task-one", "agent-a", 60, &at(0)).unwrap();
+
+    let (reader, writer) = std::io::pipe().unwrap();
+    drop(reader);
+    let pipe_out = Command::new(env!("CARGO_BIN_EXE_dibs"))
+        .arg("--registry")
+        .arg(dir.join("registry.json"))
+        .arg("history")
+        .stdout(Stdio::from(writer))
+        .output()
+        .unwrap();
+    assert_eq!(pipe_out.status.code(), Some(1));
+    let pipe_stderr = String::from_utf8_lossy(&pipe_out.stderr).into_owned();
+    assert!(!pipe_stderr.contains("panicked"), "{pipe_stderr}");
+    assert!(
+        !pipe_stderr.contains("failed printing to stdout"),
+        "{pipe_stderr}"
+    );
+
+    if let Ok(full) = std::fs::OpenOptions::new().write(true).open("/dev/full") {
+        let output = Command::new(env!("CARGO_BIN_EXE_dibs"))
+            .arg("--registry")
+            .arg(dir.join("registry.json"))
+            .arg("history")
+            .stdout(Stdio::from(full))
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(1));
+        let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
+        assert!(!stderr.contains("panicked"), "{stderr}");
+        assert!(!stderr.contains("failed printing to stdout"), "{stderr}");
     }
 }
 

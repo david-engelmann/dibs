@@ -2986,6 +2986,27 @@ fn validate_history_against_items_v2(
     Ok(())
 }
 
+/// Push one unicode escape into the standing buffer in its
+/// pieces, the backslash and the u and the four hexadecimal
+/// digits, instead of through a formatted string per escaped
+/// character (DB-P60).
+fn push_unicode_escape(out: &mut String, unit: u32) {
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    out.push_str("\\u");
+    for shift in [12, 8, 4, 0] {
+        out.push(HEX[((unit >> shift) & 0xf) as usize] as char);
+    }
+}
+
+/// Write an integer into the standing render buffer directly,
+/// instead of through an allocated string per value (DB-P60).
+/// Writing into a string cannot fail, because its write only
+/// appends, so the expect names an invariant and not a case.
+fn push_int<T: std::fmt::Display>(out: &mut String, value: T) {
+    use std::fmt::Write as _;
+    write!(out, "{value}").expect("a string buffer accepts every write");
+}
+
 /// Escape a string the way Python's json module escapes it with
 /// its default ensure_ascii, so a registry the port writes is
 /// byte identical to the registry the Python implementation wrote
@@ -3006,12 +3027,11 @@ pub fn escape_json_string(text: &str, out: &mut String) {
             c if (c as u32) < 0x20 || (c as u32) > 0x7e => {
                 let n = c as u32;
                 if n <= 0xffff {
-                    out.push_str(&format!("\\u{n:04x}"));
+                    push_unicode_escape(out, n);
                 } else {
                     let shifted = n - 0x10000;
-                    let high = 0xd800 + (shifted >> 10);
-                    let low = 0xdc00 + (shifted & 0x3ff);
-                    out.push_str(&format!("\\u{high:04x}\\u{low:04x}"));
+                    push_unicode_escape(out, 0xd800 + (shifted >> 10));
+                    push_unicode_escape(out, 0xdc00 + (shifted & 0x3ff));
                 }
             }
             c => out.push(c),
@@ -3083,7 +3103,7 @@ fn render_item(item: &Item, level: usize, out: &mut String) {
         ("token_hash", &|out| {
             render_opt_string(&item.token_hash, out)
         }),
-        ("epoch", &|out| out.push_str(&item.epoch.to_string())),
+        ("epoch", &|out| push_int(out, item.epoch)),
         ("expires_at", &|out| {
             render_opt_string(&item.expires_at, out)
         }),
@@ -3096,7 +3116,7 @@ fn render_item_v2(item: &StoredItem, level: usize, out: &mut String) {
         ("id", &|out| escape_json_string(&item.core.id, out)),
         ("note", &|out| escape_json_string(&item.core.note, out)),
         ("status", &|out| escape_json_string(&item.core.status, out)),
-        ("priority", &|out| out.push_str(&item.priority.to_string())),
+        ("priority", &|out| push_int(out, item.priority)),
         ("tags", &|out| {
             render_string_array(&item.tags, level + 1, out)
         }),
@@ -3104,17 +3124,15 @@ fn render_item_v2(item: &StoredItem, level: usize, out: &mut String) {
             render_string_array(&item.depends_on, level + 1, out)
         }),
         ("max_takeovers", &|out| match item.max_takeovers {
-            Some(cap) => out.push_str(&cap.to_string()),
+            Some(cap) => push_int(out, cap),
             None => out.push_str("null"),
         }),
-        ("takeover_count", &|out| {
-            out.push_str(&item.takeover_count.to_string())
-        }),
+        ("takeover_count", &|out| push_int(out, item.takeover_count)),
         ("holder", &|out| render_opt_string(&item.core.holder, out)),
         ("token_hash", &|out| {
             render_opt_string(&item.core.token_hash, out)
         }),
-        ("epoch", &|out| out.push_str(&item.core.epoch.to_string())),
+        ("epoch", &|out| push_int(out, item.core.epoch)),
         ("expires_at", &|out| {
             render_opt_string(&item.core.expires_at, out)
         }),
@@ -3127,19 +3145,15 @@ fn render_baseline_entry(entry: &BaselineEntry, level: usize, out: &mut String) 
         ("id", &|out| escape_json_string(&entry.id, out)),
         ("status", &|out| escape_json_string(&entry.status, out)),
         ("holder", &|out| render_opt_string(&entry.holder, out)),
-        ("epoch", &|out| out.push_str(&entry.epoch.to_string())),
-        ("takeover_count", &|out| {
-            out.push_str(&entry.takeover_count.to_string())
-        }),
+        ("epoch", &|out| push_int(out, entry.epoch)),
+        ("takeover_count", &|out| push_int(out, entry.takeover_count)),
     ];
     render_fields(&fields, level, out);
 }
 
 fn render_compaction(compaction: &Compaction, level: usize, out: &mut String) {
     let fields: [FieldRenderer; 4] = [
-        ("through_seq", &|out| {
-            out.push_str(&compaction.through_seq.to_string())
-        }),
+        ("through_seq", &|out| push_int(out, compaction.through_seq)),
         ("archived_events_sha256", &|out| {
             escape_json_string(&compaction.archived_events_sha256, out)
         }),
@@ -3170,12 +3184,12 @@ fn render_compaction(compaction: &Compaction, level: usize, out: &mut String) {
 
 fn render_event(event: &Event, level: usize, out: &mut String) {
     let fields: [FieldRenderer; 7] = [
-        ("seq", &|out| out.push_str(&event.seq.to_string())),
+        ("seq", &|out| push_int(out, event.seq)),
         ("kind", &|out| escape_json_string(&event.kind, out)),
         ("item", &|out| escape_json_string(&event.item, out)),
         ("holder", &|out| render_opt_string(&event.holder, out)),
         ("at", &|out| escape_json_string(&event.at, out)),
-        ("epoch", &|out| out.push_str(&event.epoch.to_string())),
+        ("epoch", &|out| push_int(out, event.epoch)),
         ("previous_holder", &|out| {
             render_opt_string(&event.previous_holder, out)
         }),
@@ -3518,6 +3532,17 @@ impl Drop for LockGuard {
     }
 }
 
+/// The failure a command answers when the file it locked is
+/// not the file standing at the registry lock path, assembled
+/// once for the seats that judge that case (DB-P62).
+fn lock_identity_error(lock_path: &Path) -> Error {
+    Error::Failure(format!(
+        "the lock file at {} is not the file this command locked, \
+         so the registry was left unchanged",
+        lock_path.display()
+    ))
+}
+
 impl LockGuard {
     /// Whether the file this guard holds is the file standing
     /// at the lock path now.
@@ -3550,11 +3575,7 @@ impl LockGuard {
         if self.identity_holds() {
             Ok(())
         } else {
-            Err(Error::Failure(format!(
-                "the lock file at {} is not the file this command locked, \
-                 so the registry was left unchanged",
-                self.lock_path.display()
-            )))
+            Err(lock_identity_error(&self.lock_path))
         }
     }
 
@@ -3974,11 +3995,7 @@ impl Registry {
                 return Ok(Some(guard));
             }
             if attempt == 5 {
-                return Err(Error::Failure(format!(
-                    "the lock file at {} is not the file this command locked, \
-                     so the registry was left unchanged",
-                    self.lock_path.display()
-                )));
+                return Err(lock_identity_error(&self.lock_path));
             }
         }
         unreachable!()
