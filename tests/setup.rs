@@ -258,9 +258,13 @@ fn needle_stands_on_a_run_line(section: &str, needle: &str) -> bool {
     // only where a run key carries it, as the value of a
     // single line run or on a line of the block a run: | or
     // run: > head opens, at deeper indentation than the run
-    // key's own line. A needle standing in a step name over a
-    // run block that never calls it does not count, and a
-    // comment line never counts.
+    // key's own column. The key's column stands past the
+    // step marker on a step line, so a sibling key line of
+    // the step, standing at that same column after the
+    // block, closes the block instead of standing inside
+    // it. A needle standing in a step name over a run block
+    // that never calls it does not count, and a comment
+    // line never counts.
     let mut block_indent: Option<usize> = None;
     for line in section.lines() {
         let indent = line.len() - line.trim_start().len();
@@ -284,7 +288,7 @@ fn needle_stands_on_a_run_line(section: &str, needle: &str) -> bool {
         if let Some(value) = keyed.strip_prefix("run:") {
             let value = value.trim();
             if value.starts_with('|') || value.starts_with('>') {
-                block_indent = Some(indent);
+                block_indent = Some(indent + (stripped.len() - keyed.len()));
             } else if value.contains(needle) {
                 return true;
             }
@@ -340,6 +344,34 @@ fn ci_runs_the_binding_smoke_test() {
     assert!(
         !needle_stands_on_a_run_line(&staged, "python -m pytest tests/test_binding_smoke.py"),
         "the strengthened judgement accepted the pytest command standing in a step name"
+    );
+    // The second staged failure. A step carrying its run
+    // block first and its name after, the name standing at
+    // the run key's own column below the block, with the
+    // pytest command in that name and absent from the run
+    // block. A block measure taken from the step marker
+    // would judge the name line as block content and accept
+    // the copy, and the strengthened judgement refuses it.
+    let staged_after = section
+        .replace("python -m pytest tests/test_binding_smoke.py", "true")
+        .replace(
+            "- name: Build the binding, run smoke tests, typecheck stubs, and verify wheel and sdist\n        run: |",
+            "- run: |",
+        )
+        .replace(
+            "          PY",
+            "          PY\n        name: python -m pytest tests/test_binding_smoke.py",
+        );
+    assert!(
+        staged_after.contains("        name: python -m pytest tests/test_binding_smoke.py"),
+        "the second staged copy did not take shape"
+    );
+    assert!(
+        !needle_stands_on_a_run_line(
+            &staged_after,
+            "python -m pytest tests/test_binding_smoke.py"
+        ),
+        "the strengthened judgement accepted the pytest command standing in a step name after its run block"
     );
     let disabled = section.lines().any(|line| {
         let stripped = line.trim();
