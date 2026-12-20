@@ -3532,6 +3532,17 @@ impl Drop for LockGuard {
     }
 }
 
+/// The failure a command answers when the file it locked is
+/// not the file standing at the registry lock path, assembled
+/// once for the seats that judge that case (DB-P62).
+fn lock_identity_error(lock_path: &Path) -> Error {
+    Error::Failure(format!(
+        "the lock file at {} is not the file this command locked, \
+         so the registry was left unchanged",
+        lock_path.display()
+    ))
+}
+
 impl LockGuard {
     /// Whether the file this guard holds is the file standing
     /// at the lock path now.
@@ -3564,11 +3575,7 @@ impl LockGuard {
         if self.identity_holds() {
             Ok(())
         } else {
-            Err(Error::Failure(format!(
-                "the lock file at {} is not the file this command locked, \
-                 so the registry was left unchanged",
-                self.lock_path.display()
-            )))
+            Err(lock_identity_error(&self.lock_path))
         }
     }
 
@@ -3988,11 +3995,7 @@ impl Registry {
                 return Ok(Some(guard));
             }
             if attempt == 5 {
-                return Err(Error::Failure(format!(
-                    "the lock file at {} is not the file this command locked, \
-                     so the registry was left unchanged",
-                    self.lock_path.display()
-                )));
+                return Err(lock_identity_error(&self.lock_path));
             }
         }
         unreachable!()
