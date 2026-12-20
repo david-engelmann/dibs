@@ -877,16 +877,20 @@ fn require(command: &str, args: &SubArgs) -> Result<(), ParserError> {
     }
 }
 
+/// Write one line through a locked stream handle, and end
+/// the process quietly at exit 1 when the write fails. The
+/// one checked writer body both named writers stand on.
+fn write_line(mut handle: impl std::io::Write, args: std::fmt::Arguments) {
+    if writeln!(handle, "{args}").is_err() {
+        std::process::exit(1);
+    }
+}
+
 /// Write one line of command output through a locked stdout
 /// handle, and end the process quietly at exit 1 when the
 /// write fails (DB-A8).
 fn out_line(args: std::fmt::Arguments) {
-    use std::io::Write;
-    let stdout = std::io::stdout();
-    let mut lock = stdout.lock();
-    if writeln!(lock, "{args}").is_err() {
-        std::process::exit(1);
-    }
+    write_line(std::io::stdout().lock(), args);
 }
 
 /// Write raw text without appending an extra newline through a
@@ -903,12 +907,7 @@ fn out_raw(text: &str) {
 /// Write one line of error output through a locked stderr
 /// handle, with the same failure shape as out_line.
 fn err_line(args: std::fmt::Arguments) {
-    use std::io::Write;
-    let stderr = std::io::stderr();
-    let mut lock = stderr.lock();
-    if writeln!(lock, "{args}").is_err() {
-        std::process::exit(1);
-    }
+    write_line(std::io::stderr().lock(), args);
 }
 
 fn parser_fail(usage: &str, prog: &str, message: &str) -> ExitCode {

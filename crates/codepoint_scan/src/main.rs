@@ -133,21 +133,20 @@ fn scan(root: &Path) -> Result<(usize, usize), ScanError> {
 /// checked writer shape the command line takes for DB-A8
 /// with the exit this binary reserves for its errors.
 fn out_line(args: std::fmt::Arguments) {
-    use std::io::Write;
-    let stdout = std::io::stdout();
-    let mut lock = stdout.lock();
-    if writeln!(lock, "{args}").is_err() {
-        std::process::exit(2);
-    }
+    write_line(std::io::stdout().lock(), args);
 }
 
 /// Write the scan error line through a locked stderr
 /// handle, with the same failure shape as out_line.
 fn err_line(args: std::fmt::Arguments) {
-    use std::io::Write;
-    let stderr = std::io::stderr();
-    let mut lock = stderr.lock();
-    if writeln!(lock, "{args}").is_err() {
+    write_line(std::io::stderr().lock(), args);
+}
+
+/// Write one line through a locked stream handle, and end
+/// the process at the scan error exit when the write fails.
+/// The one checked writer body both named writers stand on.
+fn write_line(mut handle: impl std::io::Write, args: std::fmt::Arguments) {
+    if writeln!(handle, "{args}").is_err() {
         std::process::exit(2);
     }
 }
