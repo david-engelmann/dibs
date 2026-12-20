@@ -1706,21 +1706,33 @@ fn dispatch(argv: &[OsString]) -> Result<ExitCode, Error> {
                 out.push(']');
                 out_line(format_args!("{out}"));
             } else {
+                // The board prints through one buffered writer
+                // over a locked stdout held across the loop and
+                // flushed once at its end (DB-P48), with a failed
+                // write or a failed flush ending the process
+                // quietly at exit 1 in DB-A8's standing shape.
+                use std::io::Write;
+                let stdout = std::io::stdout();
+                let mut writer = std::io::BufWriter::new(stdout.lock());
                 for row in registry.board(&now)? {
-                    if row.status == "claimed" {
-                        out_line(format_args!(
+                    let written = if row.status == "claimed" {
+                        writeln!(
+                            writer,
                             "{} claimed holder={} expires_at={} epoch={}",
                             row.id,
                             row.holder.as_deref().unwrap_or_default(),
                             row.expires_at.as_deref().unwrap_or_default(),
                             row.epoch
-                        ));
+                        )
                     } else {
-                        out_line(format_args!(
-                            "{} {} epoch={}",
-                            row.id, row.status, row.epoch
-                        ));
+                        writeln!(writer, "{} {} epoch={}", row.id, row.status, row.epoch)
+                    };
+                    if written.is_err() {
+                        std::process::exit(1);
                     }
+                }
+                if writer.flush().is_err() {
+                    std::process::exit(1);
                 }
             }
         }
@@ -1800,6 +1812,14 @@ fn dispatch(argv: &[OsString]) -> Result<ExitCode, Error> {
                 out.push(']');
                 out_line(format_args!("{out}"));
             } else {
+                // The history prints through one buffered writer
+                // over a locked stdout held across the loop and
+                // flushed once at its end (DB-P48), with a failed
+                // write or a failed flush ending the process
+                // quietly at exit 1 in DB-A8's standing shape.
+                use std::io::Write;
+                let stdout = std::io::stdout();
+                let mut writer = std::io::BufWriter::new(stdout.lock());
                 for event in events {
                     let mut line = format!(
                         "{} {} item={} holder={} at={} epoch={}",
@@ -1813,7 +1833,12 @@ fn dispatch(argv: &[OsString]) -> Result<ExitCode, Error> {
                     if let Some(previous) = &event.previous_holder {
                         line.push_str(&format!(" previous_holder={previous}"));
                     }
-                    out_line(format_args!("{line}"));
+                    if writeln!(writer, "{line}").is_err() {
+                        std::process::exit(1);
+                    }
+                }
+                if writer.flush().is_err() {
+                    std::process::exit(1);
                 }
             }
         }
