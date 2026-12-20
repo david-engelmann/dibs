@@ -217,10 +217,7 @@ fn codepoint_scan_descends_into_a_plain_subdirectory() {
     assert_eq!(result.status, 1);
     assert!(result.stdout.contains("em dash U+2014 count 1"));
     assert!(result.stdout.contains("en dash U+2013 count 0"));
-    let hit_line = format!(
-        "{}: em dash 1, en dash 0",
-        nested.join("note.md").display()
-    );
+    let hit_line = format!("{}: em dash 1, en dash 0", nested.join("note.md").display());
     assert!(result.stdout.contains(&hit_line), "{}", result.stdout);
 }
 
@@ -400,6 +397,94 @@ fn codepoint_scan_scans_a_file_whose_name_is_not_valid_utf8() {
     let result = scan_tree(&dir);
     assert_eq!(result.status, 1, "{}", result.stderr);
     assert!(result.stdout.contains("em dash U+2014 count 1"));
+}
+
+#[cfg(unix)]
+#[test]
+fn codepoint_scan_fails_loudly_on_an_unreadable_file_below_the_root() {
+    use std::os::unix::fs::PermissionsExt;
+
+    // The cannot read answer below the root, at the file read
+    // seat. A form that answered a failed file read by passing
+    // over the file would print the counts of what it could
+    // read and pass every pin standing, because the answer
+    // stands pinned only at the scan root itself. The pin
+    // stages its denial by permission and probes it first,
+    // attempting the denied read itself and standing down
+    // where the host grants the read anyway, the shape the
+    // closed stdout pin below carries for its staging. The
+    // staged file holds one em dash, so the pass over form
+    // would also answer at exit 1 with counts printed.
+    let dir = temp_dir("unreadable-file");
+    std::fs::write(dir.join("clean.md"), "clean").unwrap();
+    let denied = dir.join("denied.md");
+    std::fs::write(&denied, "a\u{2014}b").unwrap();
+    std::fs::set_permissions(&denied, std::fs::Permissions::from_mode(0o000)).unwrap();
+    if std::fs::read(&denied).is_ok() {
+        std::fs::set_permissions(&denied, std::fs::Permissions::from_mode(0o644)).unwrap();
+        return;
+    }
+    let result = scan_tree(&dir);
+    std::fs::set_permissions(&denied, std::fs::Permissions::from_mode(0o644)).unwrap();
+    assert_eq!(result.status, 2, "{}", result.stdout);
+    assert!(
+        result.stderr.contains("scan error, cannot read"),
+        "{}",
+        result.stderr
+    );
+    assert!(
+        result.stderr.contains(&denied.display().to_string()),
+        "{}",
+        result.stderr
+    );
+    assert!(
+        !result.stdout.contains("em dash U+2014 count"),
+        "{}",
+        result.stdout
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn codepoint_scan_fails_loudly_on_an_unreadable_directory_below_the_root() {
+    use std::os::unix::fs::PermissionsExt;
+
+    // The cannot read answer below the root, at the
+    // subdirectory read seat. A form that answered a failed
+    // subdirectory read by passing over the directory would
+    // print the counts of what it could read and pass every
+    // pin standing. The staging and the probe follow the
+    // file pin above. The denied directory holds a dash file
+    // and a clean file stands at the root, so the pass over
+    // form would answer at exit 0 with the root file counted.
+    let dir = temp_dir("unreadable-directory");
+    std::fs::write(dir.join("clean.md"), "clean").unwrap();
+    let denied = dir.join("sealed");
+    std::fs::create_dir_all(&denied).unwrap();
+    std::fs::write(denied.join("note.md"), "a\u{2014}b").unwrap();
+    std::fs::set_permissions(&denied, std::fs::Permissions::from_mode(0o000)).unwrap();
+    if std::fs::read_dir(&denied).is_ok() {
+        std::fs::set_permissions(&denied, std::fs::Permissions::from_mode(0o755)).unwrap();
+        return;
+    }
+    let result = scan_tree(&dir);
+    std::fs::set_permissions(&denied, std::fs::Permissions::from_mode(0o755)).unwrap();
+    assert_eq!(result.status, 2, "{}", result.stdout);
+    assert!(
+        result.stderr.contains("scan error, cannot read"),
+        "{}",
+        result.stderr
+    );
+    assert!(
+        result.stderr.contains(&denied.display().to_string()),
+        "{}",
+        result.stderr
+    );
+    assert!(
+        !result.stdout.contains("em dash U+2014 count"),
+        "{}",
+        result.stdout
+    );
 }
 
 #[cfg(unix)]
