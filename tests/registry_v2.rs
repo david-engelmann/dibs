@@ -2086,6 +2086,30 @@ fn compact_crash_idempotence_incremental_archival_and_alias_refusals() {
     std::fs::write(&path, &reg_at_7).unwrap();
     std::fs::write(&archive, &ref_bytes).unwrap();
 
+    // Unterminated bytes past the request refusal (DB-P152): with the
+    // registry compacted through 4 and the archive holding the canonical
+    // lines 1 to 7 whole plus an unterminated partial eighth line, driving
+    // compact at through_seq 7 answers the unterminated bytes refusal
+    // whole, since the complete lines already reach the request and the
+    // trailing partial stands past it. Both files stand byte identical
+    // afterward, with zero truncation or mutation.
+    std::fs::write(&path, &reg_at_4).unwrap();
+    let line_8 = "{\"seq\": 8, \"kind\": \"claimed\", \"item\": \"beta\", \"holder\": \"dave\", \"at\": \"2031-05-04T12:00:33+00:00\", \"epoch\": 1, \"previous_holder\": null}";
+    let mut unterminated = ref_bytes.clone();
+    unterminated.extend_from_slice(&line_8.as_bytes()[..19]);
+    std::fs::write(&archive, &unterminated).unwrap();
+    let unterminated_err = expect_error(reg.compact(7, &archive, &at(48)));
+    assert!(matches!(unterminated_err, Error::Refusal(_)));
+    assert_eq!(unterminated_err.exit_code(), 1);
+    assert_eq!(
+        unterminated_err.message(),
+        "the archive file holds unterminated bytes past requested through_seq 7"
+    );
+    assert_eq!(std::fs::read(&path).unwrap(), reg_at_4);
+    assert_eq!(std::fs::read(&archive).unwrap(), unterminated);
+    std::fs::write(&path, &reg_at_7).unwrap();
+    std::fs::write(&archive, &ref_bytes).unwrap();
+
     // Exclusive `<archive>.lock` contention pin: holding an exclusive lock on `events.jsonl.lock`
     // blocks `compact` until the lock is released!
     std::fs::write(&archive, &ref_bytes).unwrap();
