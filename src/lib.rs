@@ -3238,8 +3238,6 @@ fn should_render_v2(document: &RegistryDoc) -> bool {
     document.history.iter().any(|event| event.kind == "reset")
 }
 
-/// Render a document in dibs-registry/1 when only /1 features
-/// stand, or dibs-registry/2 once promoted (DB-14, DB-21).
 /// Render one array section of the document, the indent 1
 /// key line and then either the empty brackets or the
 /// bracketed walk that indents each element, renders it,
@@ -3273,6 +3271,8 @@ fn render_section<T>(
     }
 }
 
+/// Render a document in dibs-registry/1 when only /1 features
+/// stand, or dibs-registry/2 once promoted (DB-14, DB-21).
 fn render_registry_doc(document: &RegistryDoc) -> String {
     let v2 = should_render_v2(document);
     let mut out =
