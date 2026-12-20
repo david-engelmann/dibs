@@ -1777,8 +1777,22 @@ fn dispatch(argv: &[OsString]) -> Result<ExitCode, Error> {
                 out.push(']');
                 out_line(format_args!("{out}"));
             } else {
-                for detail in ready_items {
-                    out_line(format_args!("{} open epoch={}", detail.id, detail.epoch));
+                // The human form accumulates its lines into one
+                // standing string and prints the whole through one
+                // out_line call when the loop closes, as the arm's
+                // JSON form above does (DB-P159), so the answer pays
+                // one lock and one write however many items stand
+                // open. The empty answer prints nothing, as it
+                // stands.
+                let mut out = String::new();
+                for (idx, detail) in ready_items.iter().enumerate() {
+                    if idx > 0 {
+                        out.push('\n');
+                    }
+                    out.push_str(&format!("{} open epoch={}", detail.id, detail.epoch));
+                }
+                if !out.is_empty() {
+                    out_line(format_args!("{out}"));
                 }
             }
         }
