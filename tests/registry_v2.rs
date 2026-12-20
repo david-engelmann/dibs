@@ -127,19 +127,19 @@ fn v1_byte_identity_holds_when_v2_features_stand_unused() {
     // Full v1 lifecycle (claim, renew, release, takeover, complete) keeps dibs-registry/1.
     let g1 = registry.claim("alpha", "agent-a", 60, &at(10)).unwrap();
     registry
-        .renew("alpha", "agent-a", &g1.token, 1, 30, &at(20))
+        .renew("alpha", "agent-a", &g1.token, &Value::Int(1), 30, &at(20))
         .unwrap();
     let g2 = registry.claim("alpha", "agent-b", 60, &at(100)).unwrap();
     assert_eq!(g2.epoch, 2);
     registry
-        .complete("alpha", "agent-b", &g2.token, 2, &at(110))
+        .complete("alpha", "agent-b", &g2.token, &Value::Int(2), &at(110))
         .unwrap();
     let g_beta = registry
         .claim_next_with_tags("agent-c", 60, &[], &at(115))
         .unwrap();
     assert_eq!(g_beta.item, "beta");
     registry
-        .release("beta", "agent-c", &g_beta.token, 1, &at(120))
+        .release("beta", "agent-c", &g_beta.token, &Value::Int(1), &at(120))
         .unwrap();
 
     let raw_final = std::fs::read_to_string(&path).unwrap();
@@ -217,7 +217,7 @@ fn v2_promotion_triggers_and_stays_sticky_across_subsequent_mutations() {
         }
         // Sticky check: offering a plain v1-shaped item and completing prio-item keeps /2!
         let g = reg.claim("prio-item", "worker-1", 60, &at(2)).unwrap();
-        reg.complete("prio-item", "worker-1", &g.token, 1, &at(3))
+        reg.complete("prio-item", "worker-1", &g.token, &Value::Int(1), &at(3))
             .unwrap();
         reg.offer("plain-after", "", &at(4)).unwrap();
         let after_val: Value =
@@ -390,7 +390,7 @@ fn v2_corruption_battery_rejects_every_schema_and_cross_validation_tamper() {
     // Compact at seq 4 while item-a stands at epoch 2, takeover_count 1!
     seed_reg.compact(4, &seed_archive, &at(22)).unwrap();
     seed_reg
-        .complete("item-a", "bob", &g2.token, 2, &at(25))
+        .complete("item-a", "bob", &g2.token, &Value::Int(2), &at(25))
         .unwrap();
     seed_reg.offer("item-c", "post compact", &at(35)).unwrap();
 
@@ -1109,7 +1109,7 @@ fn dag_depends_on_edges_diamond_readiness_and_deep_chain_no_stack_overflow() {
     // Claiming step-a leaves step-b/c/d blocked until step-a is completed.
     let ga = reg.claim("step-a", "alice", 60, &at(2)).unwrap();
     assert!(reg.ready(&[], &at(3)).unwrap().is_empty());
-    reg.complete("step-a", "alice", &ga.token, 1, &at(4))
+    reg.complete("step-a", "alice", &ga.token, &Value::Int(1), &at(4))
         .unwrap();
 
     // Now step-b and step-c are ready (in offer order since both have priority 2), while step-d stays blocked!
@@ -1125,7 +1125,8 @@ fn dag_depends_on_edges_diamond_readiness_and_deep_chain_no_stack_overflow() {
 
     // Completing step-b alone STILL leaves step-d blocked!
     let gb = reg.claim("step-b", "bob", 60, &at(6)).unwrap();
-    reg.complete("step-b", "bob", &gb.token, 1, &at(7)).unwrap();
+    reg.complete("step-b", "bob", &gb.token, &Value::Int(1), &at(7))
+        .unwrap();
     assert_eq!(
         reg.show("step-d", &at(8)).unwrap().effective_status,
         "blocked"
@@ -1138,7 +1139,7 @@ fn dag_depends_on_edges_diamond_readiness_and_deep_chain_no_stack_overflow() {
 
     // Completing step-c unblocks step-d!
     let gc = reg.claim("step-c", "carol", 60, &at(9)).unwrap();
-    reg.complete("step-c", "carol", &gc.token, 1, &at(10))
+    reg.complete("step-c", "carol", &gc.token, &Value::Int(1), &at(10))
         .unwrap();
     let r2 = reg.ready(&[], &at(11)).unwrap();
     assert_eq!(
@@ -1146,7 +1147,7 @@ fn dag_depends_on_edges_diamond_readiness_and_deep_chain_no_stack_overflow() {
         vec!["step-d"]
     );
     let gd = reg.claim("step-d", "dave", 60, &at(12)).unwrap();
-    reg.complete("step-d", "dave", &gd.token, 1, &at(13))
+    reg.complete("step-d", "dave", &gd.token, &Value::Int(1), &at(13))
         .unwrap();
     assert!(reg.board(&at(14)).unwrap().is_empty());
 
@@ -1500,7 +1501,7 @@ fn max_takeovers_exhausted_precedence_and_reset_lifecycle() {
         "item 'flaky' holds a live lease by 'carol' and cannot be reset"
     );
     let new_exp = reg
-        .renew("flaky", "carol", &g3.token, 3, 10, &at(25))
+        .renew("flaky", "carol", &g3.token, &Value::Int(3), 10, &at(25))
         .unwrap();
     assert_eq!(new_exp, at(42));
 
@@ -1565,7 +1566,7 @@ fn max_takeovers_exhausted_precedence_and_reset_lifecycle() {
     let flaky_events = reg.history(Some("flaky")).unwrap();
     assert_eq!(flaky_events.last().unwrap().kind, "claimed");
     assert_eq!(flaky_events.last().unwrap().previous_holder, None);
-    reg.complete("flaky", "dave", &g4.token, 4, &at(46))
+    reg.complete("flaky", "dave", &g4.token, &Value::Int(4), &at(46))
         .unwrap();
 
     // Reset on completed item refuses.
@@ -1585,7 +1586,7 @@ fn max_takeovers_exhausted_precedence_and_reset_lifecycle() {
     let r2 = reg.claim("released-cap", "bob", 60, &at(65)).unwrap();
     assert_eq!(r2.epoch, 2);
     // Bob releases while still live at takeover_count == 1 == max_takeovers:
-    reg.release("released-cap", "bob", &r2.token, 2, &at(70))
+    reg.release("released-cap", "bob", &r2.token, &Value::Int(2), &at(70))
         .unwrap();
     let rel_detail = reg.show("released-cap", &at(71)).unwrap();
     assert_eq!(rel_detail.status, "open");
@@ -1613,8 +1614,14 @@ fn max_takeovers_exhausted_precedence_and_reset_lifecycle() {
             .takeover_count,
         1
     );
-    reg.complete("live-cap-complete", "bob", &lc2.token, 2, &at(92))
-        .unwrap();
+    reg.complete(
+        "live-cap-complete",
+        "bob",
+        &lc2.token,
+        &Value::Int(2),
+        &at(92),
+    )
+    .unwrap();
     let lc_done = reg.show("live-cap-complete", &at(93)).unwrap();
     assert_eq!(lc_done.status, "completed");
     assert_eq!(lc_done.effective_status, "completed");
@@ -1674,7 +1681,7 @@ fn max_takeovers_exhausted_precedence_and_reset_lifecycle() {
     );
     let g_gate = prec_reg.claim("gate", "alice", 60, &at(101)).unwrap();
     prec_reg
-        .complete("gate", "alice", &g_gate.token, 1, &at(102))
+        .complete("gate", "alice", &g_gate.token, &Value::Int(1), &at(102))
         .unwrap();
     assert_eq!(
         prec_reg.show("child", &at(103)).unwrap().effective_status,
@@ -1794,10 +1801,10 @@ fn compact_crash_idempotence_incremental_archival_and_alias_refusals() {
     let _ga2 = reg.claim("alpha", "bob", 10, &at(15)).unwrap();
     reg.reset("alpha", &at(30)).unwrap();
     let ga3 = reg.claim("alpha", "carol", 60, &at(31)).unwrap();
-    reg.complete("alpha", "carol", &ga3.token, 3, &at(32))
+    reg.complete("alpha", "carol", &ga3.token, &Value::Int(3), &at(32))
         .unwrap();
     let gb1 = reg.claim("beta", "dave", 60, &at(33)).unwrap();
-    reg.renew("beta", "dave", &gb1.token, 1, 60, &at(34))
+    reg.renew("beta", "dave", &gb1.token, &Value::Int(1), 60, &at(34))
         .unwrap();
 
     #[cfg(unix)]
@@ -2102,7 +2109,8 @@ fn compact_crash_idempotence_incremental_archival_and_alias_refusals() {
 
     reg.offer("gamma", "post-compact item", &at(51)).unwrap();
     let gg = reg.claim("gamma", "zoe", 60, &at(52)).unwrap();
-    reg.complete("gamma", "zoe", &gg.token, 1, &at(53)).unwrap();
+    reg.complete("gamma", "zoe", &gg.token, &Value::Int(1), &at(53))
+        .unwrap();
     let post_events = reg.history(None).unwrap();
     assert_eq!(
         post_events.iter().map(|e| e.seq).collect::<Vec<_>>(),
@@ -2628,9 +2636,9 @@ fn seq_ceiling_and_mid_life_compaction_edges() {
         expect_error(ceil_reg.offer_many(&[OfferSpec::new("overflow-batch", "")], &at(1))),
         expect_error(ceil_reg.claim("open-item", "bob", 60, &at(1))),
         expect_error(ceil_reg.claim_next("bob", 60, &at(1))),
-        expect_error(ceil_reg.renew("live-item", "alice", &tok, 1, 60, &at(1))),
-        expect_error(ceil_reg.release("live-item", "alice", &tok, 1, &at(1))),
-        expect_error(ceil_reg.complete("live-item", "alice", &tok, 1, &at(1))),
+        expect_error(ceil_reg.renew("live-item", "alice", &tok, &Value::Int(1), 60, &at(1))),
+        expect_error(ceil_reg.release("live-item", "alice", &tok, &Value::Int(1), &at(1))),
+        expect_error(ceil_reg.complete("live-item", "alice", &tok, &Value::Int(1), &at(1))),
         expect_error(ceil_reg.reset("exh-item", &at(1))),
     ] {
         assert!(matches!(err, Error::Refusal(_)), "{err:?}");

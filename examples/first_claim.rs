@@ -14,7 +14,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::thread;
 
-use dibs::{Instant, OfferSpec, Registry};
+use dibs::{Instant, OfferSpec, Registry, Value};
 
 fn at(hour: i64, minute: i64, second: i64) -> Instant {
     Instant::from_civil(2026, 1, 15, hour, minute, second, 0, Some(0))
@@ -78,7 +78,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         second.epoch
     );
 
-    match registry.complete("water-plants", "carol", &first.token, first.epoch, &later) {
+    match registry.complete(
+        "water-plants",
+        "carol",
+        &first.token,
+        &Value::Int(first.epoch),
+        &later,
+    ) {
         Ok(()) => println!("unexpected, carol's stale lease completed"),
         Err(refusal) => println!(
             "carol's late complete is refused, exit {}, {}",
@@ -87,7 +93,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         ),
     }
 
-    registry.complete("water-plants", "dave", &second.token, second.epoch, &later)?;
+    registry.complete(
+        "water-plants",
+        "dave",
+        &second.token,
+        &Value::Int(second.epoch),
+        &later,
+    )?;
     for event in registry.history(Some("water-plants"))? {
         println!(
             "{} {} holder={} epoch={}",

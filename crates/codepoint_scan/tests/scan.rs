@@ -199,6 +199,29 @@ fn codepoint_scan_skips_excluded_dirs_below_the_root() {
 }
 
 #[test]
+fn codepoint_scan_descends_into_a_plain_subdirectory() {
+    // The descent itself, in the counting direction. Every
+    // dash pin standing stages its dash at the scan root or
+    // inside a directory the walk must skip, so a walk that
+    // never recursed would pass them all. This pin stages a
+    // clean file at the root beside a plain subdirectory
+    // holding one em dash, and asserts the nested file's hit
+    // line whole, so the non recursing walk answers at exit 0
+    // with both tallies at zero here.
+    let dir = temp_dir("plain-subdirectory");
+    std::fs::write(dir.join("clean.md"), "clean").unwrap();
+    let nested = dir.join("nested");
+    std::fs::create_dir_all(&nested).unwrap();
+    std::fs::write(nested.join("note.md"), "a\u{2014}b").unwrap();
+    let result = scan_tree(&dir);
+    assert_eq!(result.status, 1);
+    assert!(result.stdout.contains("em dash U+2014 count 1"));
+    assert!(result.stdout.contains("en dash U+2013 count 0"));
+    let hit_line = format!("{}: em dash 1, en dash 0", nested.join("note.md").display());
+    assert!(result.stdout.contains(&hit_line), "{}", result.stdout);
+}
+
+#[test]
 fn codepoint_scan_skips_every_excluded_dir_name_below_the_root() {
     let dir = temp_dir("excluded-dirs-all");
     for name in [
@@ -315,6 +338,153 @@ fn codepoint_scan_takes_a_non_unicode_root_without_panicking() {
     assert_eq!(result.status, 2, "{}", result.stderr);
     assert!(result.stderr.contains("scan error"), "{}", result.stderr);
     assert!(!result.stderr.contains("panicked"), "{}", result.stderr);
+}
+
+#[cfg(unix)]
+#[test]
+fn codepoint_scan_does_not_descend_into_a_symlinked_directory() {
+    // The module doc names the walk's non descent into a
+    // linked directory as a limit, and collect performs it
+    // by judging each entry by its own file type. A form
+    // that judged directories by the target would descend
+    // into the link and count the dashes beneath it, and no
+    // pin staged a link. This pin stages a directory outside
+    // the scan root holding one em dash, with a symlink to
+    // that directory standing inside the root beside a clean
+    // file, and asserts the root drive answers clean while
+    // the control drive of the outside directory itself
+    // counts the dash, so the zero is the non descent's work
+    // and not an unreadable staging.
+    let outside = temp_dir("symlink-outside");
+    std::fs::write(outside.join("note.md"), "a\u{2014}b").unwrap();
+    let dir = temp_dir("symlink-root");
+    std::fs::write(dir.join("clean.md"), "clean").unwrap();
+    std::os::unix::fs::symlink(&outside, dir.join("linked")).unwrap();
+    let result = scan_tree(&dir);
+    assert_eq!(result.status, 0, "{}", result.stderr);
+    assert!(result.stdout.contains("em dash U+2014 count 0"));
+    assert!(result.stdout.contains("en dash U+2013 count 0"));
+    let control = scan_tree(&outside);
+    assert_eq!(control.status, 1);
+    assert!(control.stdout.contains("em dash U+2014 count 1"));
+}
+
+#[cfg(unix)]
+#[test]
+fn codepoint_scan_scans_a_file_whose_name_is_not_valid_utf8() {
+    use std::os::unix::ffi::OsStringExt;
+
+    // The module doc states every file the walk reaches is
+    // scanned whatever its name, and the walk pushes the
+    // files it reaches by path without consulting their
+    // names. The one name conversion in the walk judges the
+    // directories alone, for the excluded names test. A form
+    // that carried that conversion to the files, skipping an
+    // entry whose name does not convert cleanly, would pass
+    // every pin standing, because every staged file inside a
+    // tree carries a plain ASCII name. This pin stages a file
+    // whose name carries a 0xFF byte holding one em dash
+    // beside a clean control file. Where the filesystem
+    // rejects the staged name the pin stands down, the shape
+    // the non unicode root pin above carries for its staged
+    // directory.
+    let dir = temp_dir("non-utf8-file-name");
+    std::fs::write(dir.join("clean.md"), "clean").unwrap();
+    let odd_name = std::ffi::OsString::from_vec(b"bad\xffname.md".to_vec());
+    if std::fs::write(dir.join(&odd_name), "a\u{2014}b").is_err() {
+        return;
+    }
+    let result = scan_tree(&dir);
+    assert_eq!(result.status, 1, "{}", result.stderr);
+    assert!(result.stdout.contains("em dash U+2014 count 1"));
+}
+
+#[cfg(unix)]
+#[test]
+fn codepoint_scan_fails_loudly_on_an_unreadable_file_below_the_root() {
+    use std::os::unix::fs::PermissionsExt;
+
+    // The cannot read answer below the root, at the file read
+    // seat. A form that answered a failed file read by passing
+    // over the file would print the counts of what it could
+    // read and pass every pin standing, because the answer
+    // stands pinned only at the scan root itself. The pin
+    // stages its denial by permission and probes it first,
+    // attempting the denied read itself and standing down
+    // where the host grants the read anyway, the shape the
+    // closed stdout pin below carries for its staging. The
+    // staged file holds one em dash, so the pass over form
+    // would also answer at exit 1 with counts printed.
+    let dir = temp_dir("unreadable-file");
+    std::fs::write(dir.join("clean.md"), "clean").unwrap();
+    let denied = dir.join("denied.md");
+    std::fs::write(&denied, "a\u{2014}b").unwrap();
+    std::fs::set_permissions(&denied, std::fs::Permissions::from_mode(0o000)).unwrap();
+    if std::fs::read(&denied).is_ok() {
+        std::fs::set_permissions(&denied, std::fs::Permissions::from_mode(0o644)).unwrap();
+        return;
+    }
+    let result = scan_tree(&dir);
+    std::fs::set_permissions(&denied, std::fs::Permissions::from_mode(0o644)).unwrap();
+    assert_eq!(result.status, 2, "{}", result.stdout);
+    assert!(
+        result.stderr.contains("scan error, cannot read"),
+        "{}",
+        result.stderr
+    );
+    assert!(
+        result.stderr.contains(&denied.display().to_string()),
+        "{}",
+        result.stderr
+    );
+    assert!(
+        !result.stdout.contains("em dash U+2014 count"),
+        "{}",
+        result.stdout
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn codepoint_scan_fails_loudly_on_an_unreadable_directory_below_the_root() {
+    use std::os::unix::fs::PermissionsExt;
+
+    // The cannot read answer below the root, at the
+    // subdirectory read seat. A form that answered a failed
+    // subdirectory read by passing over the directory would
+    // print the counts of what it could read and pass every
+    // pin standing. The staging and the probe follow the
+    // file pin above. The denied directory holds a dash file
+    // and a clean file stands at the root, so the pass over
+    // form would answer at exit 0 with the root file counted.
+    let dir = temp_dir("unreadable-directory");
+    std::fs::write(dir.join("clean.md"), "clean").unwrap();
+    let denied = dir.join("sealed");
+    std::fs::create_dir_all(&denied).unwrap();
+    std::fs::write(denied.join("note.md"), "a\u{2014}b").unwrap();
+    std::fs::set_permissions(&denied, std::fs::Permissions::from_mode(0o000)).unwrap();
+    if std::fs::read_dir(&denied).is_ok() {
+        std::fs::set_permissions(&denied, std::fs::Permissions::from_mode(0o755)).unwrap();
+        return;
+    }
+    let result = scan_tree(&dir);
+    std::fs::set_permissions(&denied, std::fs::Permissions::from_mode(0o755)).unwrap();
+    assert_eq!(result.status, 2, "{}", result.stdout);
+    assert!(
+        result.stderr.contains("scan error, cannot read"),
+        "{}",
+        result.stderr
+    );
+    assert!(
+        result.stderr.contains(&denied.display().to_string()),
+        "{}",
+        result.stderr
+    );
+    assert!(
+        !result.stdout.contains("em dash U+2014 count"),
+        "{}",
+        result.stdout
+    );
 }
 
 #[cfg(unix)]

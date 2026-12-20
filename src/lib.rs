@@ -5461,7 +5461,7 @@ impl Registry {
         item_id: &str,
         holder: &str,
         token: &str,
-        epoch: i128,
+        epoch: &Value,
         ttl: i64,
         now: &Instant,
     ) -> Result<Instant> {
@@ -5472,7 +5472,7 @@ impl Registry {
         self.mutate(|document| {
             let (index, standing) = Self::standing_lease_index(document, item_id, now)?;
             let item = &document.items[index].core;
-            check_possession(item, holder, token, &Value::Int(epoch))?;
+            check_possession(item, holder, token, epoch)?;
             let expires = expiry_after(&standing, ttl)?;
             Self::ensure_seq_capacity(document, 1)?;
             let rendered = format_instant(&expires);
@@ -5507,7 +5507,7 @@ impl Registry {
         item_id: &str,
         holder: &str,
         token: &str,
-        epoch: i128,
+        epoch: &Value,
         now: &Instant,
         ending: (&str, &str),
     ) -> Result<()> {
@@ -5518,7 +5518,7 @@ impl Registry {
         self.mutate(|document| {
             let (index, _) = Self::standing_lease_index(document, item_id, now)?;
             let item = &document.items[index].core;
-            check_possession(item, holder, token, &Value::Int(epoch))?;
+            check_possession(item, holder, token, epoch)?;
             Self::ensure_seq_capacity(document, 1)?;
             let standing_epoch = item.epoch;
             Self::end_lease(&mut document.items[index].core, closing_status);
@@ -5541,7 +5541,7 @@ impl Registry {
         item_id: &str,
         holder: &str,
         token: &str,
-        epoch: i128,
+        epoch: &Value,
         now: &Instant,
     ) -> Result<()> {
         self.end_standing_lease(item_id, holder, token, epoch, now, ("open", "released"))
@@ -5554,7 +5554,7 @@ impl Registry {
         item_id: &str,
         holder: &str,
         token: &str,
-        epoch: i128,
+        epoch: &Value,
         now: &Instant,
     ) -> Result<()> {
         self.end_standing_lease(

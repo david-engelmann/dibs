@@ -178,19 +178,13 @@ fn ttl_argument_holder(holder: &str, value: &Bound<'_, PyAny>) -> PyResult<i64> 
     }
 }
 
-/// Resolve the presented epoch argument of a guarded operation.
-fn epoch_argument(value: &Bound<'_, PyAny>) -> PyResult<i128> {
+/// Resolve the presented epoch argument of a guarded operation,
+/// keeping the presented integer whole through the same converter
+/// the time to live path uses, so the possession refusal names
+/// the count the caller presented.
+fn epoch_argument(value: &Bound<'_, PyAny>) -> PyResult<Value> {
     refuse_boolean(value, "epoch")?;
-    match value.extract::<i128>() {
-        Ok(number) => Ok(number),
-        Err(err) => {
-            if value.is_instance_of::<PyInt>() {
-                Ok(i128::MAX)
-            } else {
-                Err(err)
-            }
-        }
-    }
+    integer_value(value)
 }
 
 /// Parse an explicit instant argument with the library parser.
@@ -563,7 +557,7 @@ fn renew(
     let now = resolve_now(now)?;
     let registry = Registry::new(registry);
     let expires = py
-        .detach(|| registry.renew(item, holder, token, epoch, ttl, &now))
+        .detach(|| registry.renew(item, holder, token, &epoch, ttl, &now))
         .map_err(to_py_error)?;
     let dict = PyDict::new(py);
     dict.set_item("expires_at", dibs_core::format_instant(&expires))?;
@@ -585,7 +579,7 @@ fn release(
     let epoch = epoch_argument(epoch)?;
     let now = resolve_now(now)?;
     let registry = Registry::new(registry);
-    py.detach(|| registry.release(item, holder, token, epoch, &now))
+    py.detach(|| registry.release(item, holder, token, &epoch, &now))
         .map_err(to_py_error)
 }
 
@@ -604,7 +598,7 @@ fn complete(
     let epoch = epoch_argument(epoch)?;
     let now = resolve_now(now)?;
     let registry = Registry::new(registry);
-    py.detach(|| registry.complete(item, holder, token, epoch, &now))
+    py.detach(|| registry.complete(item, holder, token, &epoch, &now))
         .map_err(to_py_error)
 }
 

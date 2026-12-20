@@ -253,6 +253,50 @@ fn ci_runs_the_cross_platform_gate_matrix() {
     assert!(commands.iter().any(|c| c == CLIPPY_COMMAND));
 }
 
+fn needle_stands_on_a_run_line(section: &str, needle: &str) -> bool {
+    // DB-P118. A needle counts as standing in a job section
+    // only where a run key carries it, as the value of a
+    // single line run or on a line of the block a run: | or
+    // run: > head opens, at deeper indentation than the run
+    // key's own column. The key's column stands past the
+    // step marker on a step line, so a sibling key line of
+    // the step, standing at that same column after the
+    // block, closes the block instead of standing inside
+    // it. A needle standing in a step name over a run block
+    // that never calls it does not count, and a comment
+    // line never counts.
+    let mut block_indent: Option<usize> = None;
+    for line in section.lines() {
+        let indent = line.len() - line.trim_start().len();
+        let stripped = line.trim();
+        if let Some(open) = block_indent {
+            if stripped.is_empty() {
+                continue;
+            }
+            if indent > open {
+                if !stripped.starts_with('#') && stripped.contains(needle) {
+                    return true;
+                }
+                continue;
+            }
+            block_indent = None;
+        }
+        if stripped.starts_with('#') {
+            continue;
+        }
+        let keyed = stripped.strip_prefix("- ").unwrap_or(stripped);
+        if let Some(value) = keyed.strip_prefix("run:") {
+            let value = value.trim();
+            if value.starts_with('|') || value.starts_with('>') {
+                block_indent = Some(indent + (stripped.len() - keyed.len()));
+            } else if value.contains(needle) {
+                return true;
+            }
+        }
+    }
+    false
+}
+
 #[test]
 fn ci_runs_the_binding_smoke_test() {
     let text = read(".github/workflows/ci.yml");
@@ -261,6 +305,9 @@ fn ci_runs_the_binding_smoke_test() {
     // DB-S4 extends the binding job pin under DB-25 to assert static
     // typechecking, wheel/sdist packaging, and Python 3.9/3.13 matrix
     // coverage alongside the smoke suite.
+    // DB-P118 strengthens the needle judgement to the section's
+    // run lines, so a command standing in a step name over a run
+    // block that never calls it no longer passes the pin.
     for needle in [
         "maturin develop --manifest-path bindings/Cargo.toml",
         "python -m pytest tests/test_binding_smoke.py",
@@ -273,12 +320,59 @@ fn ci_runs_the_binding_smoke_test() {
         "python/dibs/py.typed",
         "python/dibs/__init__.pyi",
     ] {
-        let stands = section.lines().any(|line| {
-            let stripped = line.trim();
-            !stripped.starts_with('#') && stripped.contains(needle)
-        });
-        assert!(stands, "the binding job lost {needle}");
+        assert!(
+            needle_stands_on_a_run_line(&section, needle),
+            "the binding job lost {needle}"
+        );
     }
+    // The staged failure, in the suite's standing staging form.
+    // A copy of the section carrying the pytest command as a
+    // step name over a run block without it still carries the
+    // needle on an uncommented line, the form the presence
+    // judgement accepted, and the strengthened judgement
+    // refuses it.
+    let staged = section
+        .replace("python -m pytest tests/test_binding_smoke.py", "true")
+        .replace(
+            "- name: Build the binding, run smoke tests, typecheck stubs, and verify wheel and sdist",
+            "- name: python -m pytest tests/test_binding_smoke.py",
+        );
+    assert!(
+        staged.contains("- name: python -m pytest tests/test_binding_smoke.py"),
+        "the staged copy did not take shape"
+    );
+    assert!(
+        !needle_stands_on_a_run_line(&staged, "python -m pytest tests/test_binding_smoke.py"),
+        "the strengthened judgement accepted the pytest command standing in a step name"
+    );
+    // The second staged failure. A step carrying its run
+    // block first and its name after, the name standing at
+    // the run key's own column below the block, with the
+    // pytest command in that name and absent from the run
+    // block. A block measure taken from the step marker
+    // would judge the name line as block content and accept
+    // the copy, and the strengthened judgement refuses it.
+    let staged_after = section
+        .replace("python -m pytest tests/test_binding_smoke.py", "true")
+        .replace(
+            "- name: Build the binding, run smoke tests, typecheck stubs, and verify wheel and sdist\n        run: |",
+            "- run: |",
+        )
+        .replace(
+            "          PY",
+            "          PY\n        name: python -m pytest tests/test_binding_smoke.py",
+        );
+    assert!(
+        staged_after.contains("        name: python -m pytest tests/test_binding_smoke.py"),
+        "the second staged copy did not take shape"
+    );
+    assert!(
+        !needle_stands_on_a_run_line(
+            &staged_after,
+            "python -m pytest tests/test_binding_smoke.py"
+        ),
+        "the strengthened judgement accepted the pytest command standing in a step name after its run block"
+    );
     let disabled = section.lines().any(|line| {
         let stripped = line.trim();
         let stripped = stripped.strip_prefix("- ").unwrap_or(stripped);
@@ -573,7 +667,7 @@ fn roadmap_and_manifest_versions_and_python_smoke_count_stay_in_sync() {
         .lines()
         .filter(|line| line.trim() == "#[test]")
         .count();
-    assert_eq!(scan_tests, 18);
+    assert_eq!(scan_tests, 23);
     let setup_tests = read("tests/setup.rs")
         .lines()
         .filter(|line| line.trim() == "#[test]")
@@ -588,9 +682,9 @@ fn roadmap_and_manifest_versions_and_python_smoke_count_stay_in_sync() {
     let readme = read("README.md");
     let status = status_section(&readme);
     let expected_census = format!(
-        "The Rust workspace suite carries 223 tests across 205 root `dibs-ai` tests and \
-         {scan_tests} `codepoint_scan` tests, running 222 on Unix (204 root and 18 scanner) \
-         and 210 on Windows (195 root and 15 scanner), and the Python binding smoke test \
+        "The Rust workspace suite carries 233 tests across 210 root `dibs-ai` tests and \
+         {scan_tests} `codepoint_scan` tests, running 232 on Unix (209 root and 23 scanner) \
+         and 216 on Windows (200 root and 16 scanner), and the Python binding smoke test \
          carries {py_count},"
     );
     assert!(
