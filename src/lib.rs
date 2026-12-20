@@ -1098,6 +1098,21 @@ fn item_not_found_message(item_id: &str) -> Error {
     ))
 }
 
+/// Find the index of the item standing under an id in a
+/// document, or answer the not found error when no item
+/// stands under it. The one standing item lookup the
+/// guarded operations and the claim judge from.
+fn item_index(document: &RegistryDoc, item_id: &str) -> Result<usize> {
+    match document
+        .items
+        .iter()
+        .position(|item| item.core.id == item_id)
+    {
+        Some(index) => Ok(index),
+        None => Err(item_not_found_message(item_id)),
+    }
+}
+
 /// Refuse any item id or holder id outside the protocol name
 /// rule, and return the name when it stands. The kind names the
 /// role the message names, item or holder.
@@ -5048,14 +5063,7 @@ impl Registry {
         item_id: &str,
         now: &Instant,
     ) -> Result<(usize, Instant)> {
-        let index = match document
-            .items
-            .iter()
-            .position(|item| item.core.id == item_id)
-        {
-            Some(index) => index,
-            None => return Err(item_not_found_message(item_id)),
-        };
+        let index = item_index(document, item_id)?;
         let item = &document.items[index].core;
         if item.status == "completed" {
             return Err(Error::Refusal(format!(
@@ -5315,14 +5323,7 @@ impl Registry {
         let ttl = validate_ttl_i64(ttl)?;
         validate_now(now)?;
         self.mutate(|document| {
-            let index = match document
-                .items
-                .iter()
-                .position(|item| item.core.id == item_id)
-            {
-                Some(index) => index,
-                None => return Err(item_not_found_message(item_id)),
-            };
+            let index = item_index(document, item_id)?;
             if document.items[index].core.status == "completed" {
                 return Err(Error::Refusal(format!(
                     "item {} is completed and accepts no claim",
