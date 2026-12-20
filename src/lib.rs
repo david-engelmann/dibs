@@ -3451,6 +3451,13 @@ fn decode_utf32(bytes: &[u8], little_endian: bool) -> std::result::Result<String
     Ok(out)
 }
 
+/// Answer the publish failure, the one sentence every stage
+/// of the publish path wraps its error in, the random draw,
+/// the temporary open, and the staged write and rename.
+fn publish_failure<E: std::fmt::Display>(err: &E) -> Error {
+    Error::Failure(format!("the registry could not be published, {err}"))
+}
+
 /// Open the temporary file a publish stages its document in.
 /// The open creates the file exclusively, so a plant standing
 /// at the temporary name, a symlink to a victim file among
@@ -3463,8 +3470,7 @@ fn open_publish_temp(path: &Path) -> std::io::Result<File> {
 /// Draw the four random bytes a publish temporary name carries.
 fn draw_publish_suffix() -> Result<[u8; 4]> {
     let mut random = [0u8; 4];
-    getrandom::fill(&mut random)
-        .map_err(|err| Error::Failure(format!("the registry could not be published, {err}")))?;
+    getrandom::fill(&mut random).map_err(|err| publish_failure(&err))?;
     Ok(random)
 }
 
@@ -3490,9 +3496,7 @@ fn create_publish_temp(
             Ok(handle) => return Ok((temp, handle)),
             Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => continue,
             Err(err) => {
-                return Err(Error::Failure(format!(
-                    "the registry could not be published, {err}"
-                )));
+                return Err(publish_failure(&err));
             }
         }
     }
@@ -4105,9 +4109,7 @@ impl Registry {
         })();
         if let Err(err) = staged {
             let _ = std::fs::remove_file(&temp);
-            return Err(Error::Failure(format!(
-                "the registry could not be published, {err}"
-            )));
+            return Err(publish_failure(&err));
         }
         #[cfg(unix)]
         if let Some(dir) = self.parent_dir() {
