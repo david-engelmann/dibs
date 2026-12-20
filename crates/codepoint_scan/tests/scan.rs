@@ -125,6 +125,27 @@ fn codepoint_scan_counts_an_em_dash() {
 }
 
 #[test]
+fn codepoint_scan_counts_repeated_dashes_in_one_file() {
+    // The counting judgement itself, staged past one. Every
+    // dash pin standing stages exactly one dash in its file,
+    // so a scanner that counted the files carrying a dash
+    // rather than the dashes themselves would print the same
+    // totals on every staged tree and pass the whole suite.
+    // This pin stages one file carrying two em dashes and
+    // one en dash and asserts both total lines and the per
+    // file line whole, so the file counting scanner answers
+    // one and one here and fails.
+    let dir = temp_dir("repeated-dashes");
+    std::fs::write(dir.join("note.md"), "a\u{2014}b\u{2014}c\u{2013}d").unwrap();
+    let result = scan_tree(&dir);
+    assert_eq!(result.status, 1);
+    assert!(result.stdout.contains("em dash U+2014 count 2"));
+    assert!(result.stdout.contains("en dash U+2013 count 1"));
+    let hit_line = format!("{}: em dash 2, en dash 1", dir.join("note.md").display());
+    assert!(result.stdout.contains(&hit_line), "{}", result.stdout);
+}
+
+#[test]
 fn codepoint_scan_counts_an_en_dash() {
     let dir = temp_dir("en-dash");
     std::fs::write(dir.join("note.md"), "a\u{2013}b").unwrap();
