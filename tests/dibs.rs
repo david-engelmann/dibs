@@ -2971,14 +2971,14 @@ fn cli_past_width_epoch_refusal_names_the_presented_epoch() {
             "--token",
             token.as_str(),
             "--epoch",
-            "-170141183460469231731687303715884105728",
+            "-170141183460469231731687303715884105729",
         ],
         1,
     );
     assert_eq!(refused_negative.stdout, "");
     assert!(
         refused_negative.stderr.contains(
-            "error: the epoch -170141183460469231731687303715884105728 presented for item \
+            "error: the epoch -170141183460469231731687303715884105729 presented for item \
              'task-one' does not match the standing epoch 1"
         ),
         "{}",
