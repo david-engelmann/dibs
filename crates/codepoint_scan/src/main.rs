@@ -11,8 +11,10 @@
 //! directory the gitignore names, and the scanner must be able to
 //! run over a tree the local gate has already built in. The scan
 //! root defaults to the current directory, where the setup scanner
-//! defaulted to the root of the repo it shipped in, and the gate
-//! names the root explicitly either way. A scan root that does not
+//! defaulted to the root of the repo it shipped in, and this repo's
+//! gate runs the scan from the root of the tree it gates, so the
+//! current directory the port defaults to is that root and no root
+//! argument is named. A scan root that does not
 //! stand is a scan error at exit 2, where the setup scanner exited
 //! 0 with zero counts. A file that cannot be read is a clean scan
 //! error at exit 2, where the setup scanner let the failure escape
