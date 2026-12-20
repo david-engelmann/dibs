@@ -2443,6 +2443,41 @@ fn lock_file_deleted_mid_claim_aborts_the_claim() {
     assert_eq!(claimed.epoch, 1);
 }
 
+#[test]
+fn a_lock_path_standing_as_a_directory_refuses_a_mutation() {
+    // DB-P137. The exclusive side of DB-16's division answers
+    // an open failure of the lock file as a Failure carrying
+    // the cannot be opened sentence, and no pin staged the
+    // shape that fires it. A lock path standing as a directory
+    // fails the exclusive read and write open on every
+    // platform, while the shared form's read only open of the
+    // same directory succeeds on Unix and the read proceeds,
+    // so the shape divides the two sides. A build whose
+    // exclusive open arm folded an open failure into a lock
+    // free proceed would publish the mutation with no lock
+    // held and pass every other pin, and a drift in the
+    // sentence's words at the exclusive seat would pass with
+    // it. The sentence's fixed words stand asserted ahead of
+    // the operating system text, which differs by platform
+    // and stands unasserted.
+    let dir = temp_dir("lock-path-is-a-directory");
+    let path = dir.join("registry.json");
+    let lock_path = dir.join("registry.json.lock");
+    std::fs::create_dir(&lock_path).unwrap();
+    let registry = Registry::new(path.clone());
+    let error = expect_error(registry.offer("task-one", "a synthetic task", &t0()));
+    assert!(matches!(error, Error::Failure(_)), "{error:?}");
+    assert_eq!(error.exit_code(), 1);
+    assert!(
+        error
+            .message()
+            .starts_with("the lock file beside the registry cannot be opened, "),
+        "{}",
+        error.message()
+    );
+    assert!(!path.exists());
+}
+
 #[cfg(windows)]
 #[test]
 fn lock_file_cannot_be_deleted_while_claim_holds_it() {
@@ -4640,6 +4675,59 @@ fn cli_help_bodies_print_their_whole_texts() {
             "  -h, --help  show this help message and exit\n",
         )
     );
+    // DB-P136. Every drive above stands performed a second time
+    // with the short spelling standing where the long spelling
+    // stands, the main drive at the top level and the subcommand
+    // drives inside their subcommands, each asserting exit 0, an
+    // empty stderr, and the identical whole text the standing
+    // drive asserts. A parser that took the long spelling alone
+    // at either level would refuse the short form at exit 2
+    // while every whole text assertion above passes.
+    let main_short = run_cli(&["-h"], 0);
+    assert_eq!(main_short.stderr, "");
+    assert_eq!(main_short.stdout, main.stdout);
+    let offer_short = run_cli(&["offer", "-h"], 0);
+    assert_eq!(offer_short.stderr, "");
+    assert_eq!(offer_short.stdout, offer.stdout);
+    let offer_batch_short = run_cli(&["offer-batch", "-h"], 0);
+    assert_eq!(offer_batch_short.stderr, "");
+    assert_eq!(offer_batch_short.stdout, offer_batch.stdout);
+    let claim_short = run_cli(&["claim", "-h"], 0);
+    assert_eq!(claim_short.stderr, "");
+    assert_eq!(claim_short.stdout, claim.stdout);
+    let claim_next_short = run_cli(&["claim-next", "-h"], 0);
+    assert_eq!(claim_next_short.stderr, "");
+    assert_eq!(claim_next_short.stdout, claim_next.stdout);
+    let renew_short = run_cli(&["renew", "-h"], 0);
+    assert_eq!(renew_short.stderr, "");
+    assert_eq!(renew_short.stdout, renew.stdout);
+    let release_short = run_cli(&["release", "-h"], 0);
+    assert_eq!(release_short.stderr, "");
+    assert_eq!(release_short.stdout, release.stdout);
+    let complete_short = run_cli(&["complete", "-h"], 0);
+    assert_eq!(complete_short.stderr, "");
+    assert_eq!(complete_short.stdout, complete.stdout);
+    let reset_short = run_cli(&["reset", "-h"], 0);
+    assert_eq!(reset_short.stderr, "");
+    assert_eq!(reset_short.stdout, reset.stdout);
+    let board_short = run_cli(&["board", "-h"], 0);
+    assert_eq!(board_short.stderr, "");
+    assert_eq!(board_short.stdout, board.stdout);
+    let ready_short = run_cli(&["ready", "-h"], 0);
+    assert_eq!(ready_short.stderr, "");
+    assert_eq!(ready_short.stdout, ready.stdout);
+    let show_short = run_cli(&["show", "-h"], 0);
+    assert_eq!(show_short.stderr, "");
+    assert_eq!(show_short.stdout, show.stdout);
+    let history_short = run_cli(&["history", "-h"], 0);
+    assert_eq!(history_short.stderr, "");
+    assert_eq!(history_short.stdout, history.stdout);
+    let compact_short = run_cli(&["compact", "-h"], 0);
+    assert_eq!(compact_short.stderr, "");
+    assert_eq!(compact_short.stdout, compact.stdout);
+    let completions_short = run_cli(&["completions", "-h"], 0);
+    assert_eq!(completions_short.stderr, "");
+    assert_eq!(completions_short.stdout, completions.stdout);
 }
 
 #[test]
@@ -4796,6 +4884,24 @@ fn invalid_registry_paths_refuse_at_exit_2_without_touching_disk() {
     }
 }
 
+/// DB-P141. The Windows delete probe the lock pin below
+/// performs at both of its held lock seats, standing once.
+/// A held lock denies delete access and removal of the
+/// lock file with the sharing violation, at the shared
+/// seat and at the exclusive seat alike.
+#[cfg(windows)]
+fn assert_held_lock_denies_deletion(lock_path: &std::path::Path) {
+    use std::os::windows::fs::OpenOptionsExt;
+    let del_probe = std::fs::OpenOptions::new()
+        .access_mode(0x0001_0000)
+        .share_mode(0x0000_0001 | 0x0000_0002 | 0x0000_0004)
+        .open(lock_path)
+        .unwrap_err();
+    assert_eq!(del_probe.raw_os_error(), Some(32));
+    let del_err = std::fs::remove_file(lock_path).unwrap_err();
+    assert_eq!(del_err.raw_os_error(), Some(32));
+}
+
 #[test]
 fn board_and_history_never_create_a_lock_file_on_disk() {
     let dir = temp_dir("read-never-creates-lock");
@@ -4844,17 +4950,7 @@ fn board_and_history_never_create_a_lock_file_on_disk() {
     held_shared.lock_shared().unwrap();
 
     #[cfg(windows)]
-    {
-        use std::os::windows::fs::OpenOptionsExt;
-        let del_probe = std::fs::OpenOptions::new()
-            .access_mode(0x0001_0000)
-            .share_mode(0x0000_0001 | 0x0000_0002 | 0x0000_0004)
-            .open(&lock_path)
-            .unwrap_err();
-        assert_eq!(del_probe.raw_os_error(), Some(32));
-        let del_err = std::fs::remove_file(&lock_path).unwrap_err();
-        assert_eq!(del_err.raw_os_error(), Some(32));
-    }
+    assert_held_lock_denies_deletion(&lock_path);
 
     let mut writer_opts = std::fs::OpenOptions::new();
     writer_opts.read(true).write(true);
@@ -4925,17 +5021,7 @@ fn board_and_history_never_create_a_lock_file_on_disk() {
     barrier.wait();
     std::thread::sleep(std::time::Duration::from_millis(30));
     #[cfg(windows)]
-    {
-        use std::os::windows::fs::OpenOptionsExt;
-        let del_probe = std::fs::OpenOptions::new()
-            .access_mode(0x0001_0000)
-            .share_mode(0x0000_0001 | 0x0000_0002 | 0x0000_0004)
-            .open(&lock_path)
-            .unwrap_err();
-        assert_eq!(del_probe.raw_os_error(), Some(32));
-        let del_err = std::fs::remove_file(&lock_path).unwrap_err();
-        assert_eq!(del_err.raw_os_error(), Some(32));
-    }
+    assert_held_lock_denies_deletion(&lock_path);
     std::fs::write(&path, &valid_bytes).unwrap();
     blocker.unlock().unwrap();
     drop(blocker);
@@ -5571,6 +5657,41 @@ fn offer_many_and_cli_offer_batch_enforce_all_or_nothing_atomicity() {
     );
     assert_eq!(registry.board(&t0()).unwrap().len(), 4);
     assert_eq!(registry.history(None).unwrap().len(), 4);
+}
+
+#[test]
+fn cli_offer_batch_with_a_missing_batch_file_refuses_at_exit_1() {
+    // DB-P150. The offer batch file arm's failure sentence
+    // stands staged at no seat, the one ingestion answer of
+    // the batch surface no pin drives. Against a valid
+    // registry an unreadable batch file answers before any
+    // parse or publish and no registry file is created. A
+    // wrong form answering it as a caller error at exit 2,
+    // or under the standard input sentence of the
+    // neighbouring arms, or by treating the missing file as
+    // an empty batch, passes every other pin while changing
+    // the answer an operator meets for the commonest batch
+    // mistake, a mistyped file name. The operating system
+    // text after the sentence differs by platform and
+    // stands unasserted, in the form DB-P131's pin sets for
+    // its own platform varying tail.
+    let dir = temp_dir("offer-batch-missing-file");
+    let path = dir.join("registry.json");
+    let path_str = path.to_str().unwrap();
+    let missing = dir.join("missing-batch.jsonl");
+    let missing_str = missing.to_str().unwrap();
+    let result = run_cli(
+        &["--registry", path_str, "offer-batch", "--file", missing_str],
+        1,
+    );
+    assert!(
+        result
+            .stderr
+            .starts_with("error: the offer batch file cannot be read, "),
+        "{}",
+        result.stderr
+    );
+    assert!(!path.exists());
 }
 
 #[test]
