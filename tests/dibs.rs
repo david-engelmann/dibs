@@ -1606,6 +1606,21 @@ fn cross_validation_damage_shapes() {
         let (directory, text) = cross_mutated(&base, &format!("case-{index}"), change);
         assert_corrupt_and_unchanged(&directory, &text);
     }
+    // The takeover case above whose previous holder breaks
+    // the stored name rule would also earn the chain
+    // disagreement refusal, so the family holding alone
+    // cannot tell which rule refused it. The case asserts
+    // the name rule's own sentence beside that holding, so
+    // the seat pins the rule itself and not only the
+    // refusal.
+    let error = cross_error(&base, "case-name-rule", |doc| {
+        doc["history"][5]["previous_holder"] = serde_json::json!("Bad Name");
+    });
+    assert!(matches!(error, Error::Corrupt(_)), "{error:?}");
+    assert_eq!(
+        error.message(),
+        "the registry is corrupt, a history event holds an invalid holder id 'Bad Name'"
+    );
 }
 
 fn cross_error(base: &Path, name: &str, change: impl Fn(&mut serde_json::Value)) -> Error {
