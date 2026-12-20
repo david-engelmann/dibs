@@ -552,6 +552,17 @@ fn path_equals_value<'a>(
     }
 }
 
+/// Push one extra onto the extras, reporting a separator the
+/// subcommand did not consume ahead of the first extra that
+/// follows it.
+fn push_extra(extras: &mut Vec<String>, separator_pending: &mut bool, text: String) {
+    if *separator_pending {
+        extras.push("--".to_string());
+        *separator_pending = false;
+    }
+    extras.push(text);
+}
+
 /// Parse one subcommand's raw OsString arguments. Path options
 /// (--registry and --file) keep raw operating system bytes; every
 /// other token must be valid UTF-8 text. Option values are drawn
@@ -760,11 +771,11 @@ fn parse_sub(command: &str, tokens: &[OsString]) -> Result<SubArgs, ParserError>
                     continue;
                 }
                 Ok(None) => {
-                    if separator_pending {
-                        result.extras.push("--".to_string());
-                        separator_pending = false;
-                    }
-                    result.extras.push(token.to_string());
+                    push_extra(
+                        &mut result.extras,
+                        &mut separator_pending,
+                        token.to_string(),
+                    );
                     index += 1;
                     continue;
                 }
@@ -778,22 +789,22 @@ fn parse_sub(command: &str, tokens: &[OsString]) -> Result<SubArgs, ParserError>
             }
         }
         if !after_separator && is_option_like(token) {
-            if separator_pending {
-                result.extras.push("--".to_string());
-                separator_pending = false;
-            }
-            result.extras.push(token.to_string());
+            push_extra(
+                &mut result.extras,
+                &mut separator_pending,
+                token.to_string(),
+            );
             index += 1;
             continue;
         }
         if result.positionals.len() < positional_count {
             result.positionals.push(token.to_string());
         } else {
-            if separator_pending {
-                result.extras.push("--".to_string());
-                separator_pending = false;
-            }
-            result.extras.push(token.to_string());
+            push_extra(
+                &mut result.extras,
+                &mut separator_pending,
+                token.to_string(),
+            );
         }
         index += 1;
     }
