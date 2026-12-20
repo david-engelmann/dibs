@@ -120,6 +120,7 @@ fn codepoint_scan_counts_an_em_dash() {
     let result = scan_tree(&dir);
     assert_eq!(result.status, 1);
     assert!(result.stdout.contains("em dash U+2014 count 1"));
+    assert!(result.stdout.contains("en dash U+2013 count 0"));
     assert!(result.stdout.contains("note.md"));
 }
 
@@ -130,6 +131,49 @@ fn codepoint_scan_counts_an_en_dash() {
     let result = scan_tree(&dir);
     assert_eq!(result.status, 1);
     assert!(result.stdout.contains("en dash U+2013 count 1"));
+    assert!(result.stdout.contains("em dash U+2014 count 0"));
+    let hit_line = format!("{}: em dash 0, en dash 1", dir.join("note.md").display());
+    assert!(result.stdout.contains(&hit_line), "{}", result.stdout);
+}
+
+#[test]
+fn codepoint_scan_counts_each_file_and_sums_both_tallies() {
+    // Two files carrying different known counts of both
+    // dashes. The pin asserts each file's hit line whole, in
+    // the walk's sorted order, and both tallies at their
+    // sums, so a scanner that fed each dash into both
+    // tallies, printed the running tallies in a hit line, or
+    // lost the second file's counts on the way to the sum
+    // fails here where every one file pin standing passes it.
+    let dir = temp_dir("two-files");
+    std::fs::write(dir.join("a-first.md"), "a\u{2014}b\u{2014}c\u{2013}d").unwrap();
+    std::fs::write(
+        dir.join("b-second.md"),
+        "a\u{2013}b\u{2013}c\u{2013}d\u{2014}e",
+    )
+    .unwrap();
+    let result = scan_tree(&dir);
+    assert_eq!(result.status, 1);
+    let first_line = format!("{}: em dash 2, en dash 1", dir.join("a-first.md").display());
+    let second_line = format!(
+        "{}: em dash 1, en dash 3",
+        dir.join("b-second.md").display()
+    );
+    let first_at = result
+        .stdout
+        .find(&first_line)
+        .unwrap_or_else(|| panic!("missing hit line {first_line} in {}", result.stdout));
+    let second_at = result
+        .stdout
+        .find(&second_line)
+        .unwrap_or_else(|| panic!("missing hit line {second_line} in {}", result.stdout));
+    assert!(
+        first_at < second_at,
+        "hit lines out of order in {}",
+        result.stdout
+    );
+    assert!(result.stdout.contains("em dash U+2014 count 3"));
+    assert!(result.stdout.contains("en dash U+2013 count 4"));
 }
 
 #[test]
