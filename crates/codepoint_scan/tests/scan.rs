@@ -199,6 +199,32 @@ fn codepoint_scan_skips_excluded_dirs_below_the_root() {
 }
 
 #[test]
+fn codepoint_scan_descends_into_a_plain_subdirectory() {
+    // The descent itself, in the counting direction. Every
+    // dash pin standing stages its dash at the scan root or
+    // inside a directory the walk must skip, so a walk that
+    // never recursed would pass them all. This pin stages a
+    // clean file at the root beside a plain subdirectory
+    // holding one em dash, and asserts the nested file's hit
+    // line whole, so the non recursing walk answers at exit 0
+    // with both tallies at zero here.
+    let dir = temp_dir("plain-subdirectory");
+    std::fs::write(dir.join("clean.md"), "clean").unwrap();
+    let nested = dir.join("nested");
+    std::fs::create_dir_all(&nested).unwrap();
+    std::fs::write(nested.join("note.md"), "a\u{2014}b").unwrap();
+    let result = scan_tree(&dir);
+    assert_eq!(result.status, 1);
+    assert!(result.stdout.contains("em dash U+2014 count 1"));
+    assert!(result.stdout.contains("en dash U+2013 count 0"));
+    let hit_line = format!(
+        "{}: em dash 1, en dash 0",
+        nested.join("note.md").display()
+    );
+    assert!(result.stdout.contains(&hit_line), "{}", result.stdout);
+}
+
+#[test]
 fn codepoint_scan_skips_every_excluded_dir_name_below_the_root() {
     let dir = temp_dir("excluded-dirs-all");
     for name in [
