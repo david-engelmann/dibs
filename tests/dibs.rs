@@ -4884,6 +4884,24 @@ fn invalid_registry_paths_refuse_at_exit_2_without_touching_disk() {
     }
 }
 
+/// DB-P141. The Windows delete probe the lock pin below
+/// performs at both of its held lock seats, standing once.
+/// A held lock denies delete access and removal of the
+/// lock file with the sharing violation, at the shared
+/// seat and at the exclusive seat alike.
+#[cfg(windows)]
+fn assert_held_lock_denies_deletion(lock_path: &std::path::Path) {
+    use std::os::windows::fs::OpenOptionsExt;
+    let del_probe = std::fs::OpenOptions::new()
+        .access_mode(0x0001_0000)
+        .share_mode(0x0000_0001 | 0x0000_0002 | 0x0000_0004)
+        .open(lock_path)
+        .unwrap_err();
+    assert_eq!(del_probe.raw_os_error(), Some(32));
+    let del_err = std::fs::remove_file(lock_path).unwrap_err();
+    assert_eq!(del_err.raw_os_error(), Some(32));
+}
+
 #[test]
 fn board_and_history_never_create_a_lock_file_on_disk() {
     let dir = temp_dir("read-never-creates-lock");
@@ -4932,17 +4950,7 @@ fn board_and_history_never_create_a_lock_file_on_disk() {
     held_shared.lock_shared().unwrap();
 
     #[cfg(windows)]
-    {
-        use std::os::windows::fs::OpenOptionsExt;
-        let del_probe = std::fs::OpenOptions::new()
-            .access_mode(0x0001_0000)
-            .share_mode(0x0000_0001 | 0x0000_0002 | 0x0000_0004)
-            .open(&lock_path)
-            .unwrap_err();
-        assert_eq!(del_probe.raw_os_error(), Some(32));
-        let del_err = std::fs::remove_file(&lock_path).unwrap_err();
-        assert_eq!(del_err.raw_os_error(), Some(32));
-    }
+    assert_held_lock_denies_deletion(&lock_path);
 
     let mut writer_opts = std::fs::OpenOptions::new();
     writer_opts.read(true).write(true);
@@ -5013,17 +5021,7 @@ fn board_and_history_never_create_a_lock_file_on_disk() {
     barrier.wait();
     std::thread::sleep(std::time::Duration::from_millis(30));
     #[cfg(windows)]
-    {
-        use std::os::windows::fs::OpenOptionsExt;
-        let del_probe = std::fs::OpenOptions::new()
-            .access_mode(0x0001_0000)
-            .share_mode(0x0000_0001 | 0x0000_0002 | 0x0000_0004)
-            .open(&lock_path)
-            .unwrap_err();
-        assert_eq!(del_probe.raw_os_error(), Some(32));
-        let del_err = std::fs::remove_file(&lock_path).unwrap_err();
-        assert_eq!(del_err.raw_os_error(), Some(32));
-    }
+    assert_held_lock_denies_deletion(&lock_path);
     std::fs::write(&path, &valid_bytes).unwrap();
     blocker.unlock().unwrap();
     drop(blocker);
