@@ -5660,6 +5660,41 @@ fn offer_many_and_cli_offer_batch_enforce_all_or_nothing_atomicity() {
 }
 
 #[test]
+fn cli_offer_batch_with_a_missing_batch_file_refuses_at_exit_1() {
+    // DB-P150. The offer batch file arm's failure sentence
+    // stands staged at no seat, the one ingestion answer of
+    // the batch surface no pin drives. Against a valid
+    // registry an unreadable batch file answers before any
+    // parse or publish and no registry file is created. A
+    // wrong form answering it as a caller error at exit 2,
+    // or under the standard input sentence of the
+    // neighbouring arms, or by treating the missing file as
+    // an empty batch, passes every other pin while changing
+    // the answer an operator meets for the commonest batch
+    // mistake, a mistyped file name. The operating system
+    // text after the sentence differs by platform and
+    // stands unasserted, in the form DB-P131's pin sets for
+    // its own platform varying tail.
+    let dir = temp_dir("offer-batch-missing-file");
+    let path = dir.join("registry.json");
+    let path_str = path.to_str().unwrap();
+    let missing = dir.join("missing-batch.jsonl");
+    let missing_str = missing.to_str().unwrap();
+    let result = run_cli(
+        &["--registry", path_str, "offer-batch", "--file", missing_str],
+        1,
+    );
+    assert!(
+        result
+            .stderr
+            .starts_with("error: the offer batch file cannot be read, "),
+        "{}",
+        result.stderr
+    );
+    assert!(!path.exists());
+}
+
+#[test]
 fn show_evaluates_lazy_expiry_takeovers_and_never_creates_lock_file() {
     let dir = temp_dir("show-lazy-expiry");
     let path = dir.join("registry.json");
