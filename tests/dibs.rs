@@ -2443,6 +2443,41 @@ fn lock_file_deleted_mid_claim_aborts_the_claim() {
     assert_eq!(claimed.epoch, 1);
 }
 
+#[test]
+fn a_lock_path_standing_as_a_directory_refuses_a_mutation() {
+    // DB-P137. The exclusive side of DB-16's division answers
+    // an open failure of the lock file as a Failure carrying
+    // the cannot be opened sentence, and no pin staged the
+    // shape that fires it. A lock path standing as a directory
+    // fails the exclusive read and write open on every
+    // platform, while the shared form's read only open of the
+    // same directory succeeds on Unix and the read proceeds,
+    // so the shape divides the two sides. A build whose
+    // exclusive open arm folded an open failure into a lock
+    // free proceed would publish the mutation with no lock
+    // held and pass every other pin, and a drift in the
+    // sentence's words at the exclusive seat would pass with
+    // it. The sentence's fixed words stand asserted ahead of
+    // the operating system text, which differs by platform
+    // and stands unasserted.
+    let dir = temp_dir("lock-path-is-a-directory");
+    let path = dir.join("registry.json");
+    let lock_path = dir.join("registry.json.lock");
+    std::fs::create_dir(&lock_path).unwrap();
+    let registry = Registry::new(path.clone());
+    let error = expect_error(registry.offer("task-one", "a synthetic task", &t0()));
+    assert!(matches!(error, Error::Failure(_)), "{error:?}");
+    assert_eq!(error.exit_code(), 1);
+    assert!(
+        error
+            .message()
+            .starts_with("the lock file beside the registry cannot be opened, "),
+        "{}",
+        error.message()
+    );
+    assert!(!path.exists());
+}
+
 #[cfg(windows)]
 #[test]
 fn lock_file_cannot_be_deleted_while_claim_holds_it() {
