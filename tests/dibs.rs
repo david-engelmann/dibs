@@ -4640,6 +4640,59 @@ fn cli_help_bodies_print_their_whole_texts() {
             "  -h, --help  show this help message and exit\n",
         )
     );
+    // DB-P136. Every drive above stands performed a second time
+    // with the short spelling standing where the long spelling
+    // stands, the main drive at the top level and the subcommand
+    // drives inside their subcommands, each asserting exit 0, an
+    // empty stderr, and the identical whole text the standing
+    // drive asserts. A parser that took the long spelling alone
+    // at either level would refuse the short form at exit 2
+    // while every whole text assertion above passes.
+    let main_short = run_cli(&["-h"], 0);
+    assert_eq!(main_short.stderr, "");
+    assert_eq!(main_short.stdout, main.stdout);
+    let offer_short = run_cli(&["offer", "-h"], 0);
+    assert_eq!(offer_short.stderr, "");
+    assert_eq!(offer_short.stdout, offer.stdout);
+    let offer_batch_short = run_cli(&["offer-batch", "-h"], 0);
+    assert_eq!(offer_batch_short.stderr, "");
+    assert_eq!(offer_batch_short.stdout, offer_batch.stdout);
+    let claim_short = run_cli(&["claim", "-h"], 0);
+    assert_eq!(claim_short.stderr, "");
+    assert_eq!(claim_short.stdout, claim.stdout);
+    let claim_next_short = run_cli(&["claim-next", "-h"], 0);
+    assert_eq!(claim_next_short.stderr, "");
+    assert_eq!(claim_next_short.stdout, claim_next.stdout);
+    let renew_short = run_cli(&["renew", "-h"], 0);
+    assert_eq!(renew_short.stderr, "");
+    assert_eq!(renew_short.stdout, renew.stdout);
+    let release_short = run_cli(&["release", "-h"], 0);
+    assert_eq!(release_short.stderr, "");
+    assert_eq!(release_short.stdout, release.stdout);
+    let complete_short = run_cli(&["complete", "-h"], 0);
+    assert_eq!(complete_short.stderr, "");
+    assert_eq!(complete_short.stdout, complete.stdout);
+    let reset_short = run_cli(&["reset", "-h"], 0);
+    assert_eq!(reset_short.stderr, "");
+    assert_eq!(reset_short.stdout, reset.stdout);
+    let board_short = run_cli(&["board", "-h"], 0);
+    assert_eq!(board_short.stderr, "");
+    assert_eq!(board_short.stdout, board.stdout);
+    let ready_short = run_cli(&["ready", "-h"], 0);
+    assert_eq!(ready_short.stderr, "");
+    assert_eq!(ready_short.stdout, ready.stdout);
+    let show_short = run_cli(&["show", "-h"], 0);
+    assert_eq!(show_short.stderr, "");
+    assert_eq!(show_short.stdout, show.stdout);
+    let history_short = run_cli(&["history", "-h"], 0);
+    assert_eq!(history_short.stderr, "");
+    assert_eq!(history_short.stdout, history.stdout);
+    let compact_short = run_cli(&["compact", "-h"], 0);
+    assert_eq!(compact_short.stderr, "");
+    assert_eq!(compact_short.stdout, compact.stdout);
+    let completions_short = run_cli(&["completions", "-h"], 0);
+    assert_eq!(completions_short.stderr, "");
+    assert_eq!(completions_short.stdout, completions.stdout);
 }
 
 #[test]
