@@ -5958,7 +5958,6 @@ impl Registry {
 
         let split_count = (through_seq - prev_through_seq) as usize;
         let events_to_archive = &document.history[..split_count];
-        let remaining_events = document.history[split_count..].to_vec();
 
         let mut baseline_map: BTreeMap<String, BaselineEntry> = BTreeMap::new();
         if let Some(prev) = &document.compaction {
@@ -6106,6 +6105,7 @@ impl Registry {
             corrupt("the synthesized compaction baseline could not be parsed".to_string())
         })?;
         validate_compaction(&comp_val)?;
+        let remaining_events = document.history.split_off(split_count);
         validate_history_against_items_v2(
             &document.items,
             Some(&new_compaction),
