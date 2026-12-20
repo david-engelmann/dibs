@@ -345,6 +345,35 @@ fn codepoint_scan_takes_a_non_unicode_root_without_panicking() {
 
 #[cfg(unix)]
 #[test]
+fn codepoint_scan_does_not_descend_into_a_symlinked_directory() {
+    // The module doc names the walk's non descent into a
+    // linked directory as a limit, and collect performs it
+    // by judging each entry by its own file type. A form
+    // that judged directories by the target would descend
+    // into the link and count the dashes beneath it, and no
+    // pin staged a link. This pin stages a directory outside
+    // the scan root holding one em dash, with a symlink to
+    // that directory standing inside the root beside a clean
+    // file, and asserts the root drive answers clean while
+    // the control drive of the outside directory itself
+    // counts the dash, so the zero is the non descent's work
+    // and not an unreadable staging.
+    let outside = temp_dir("symlink-outside");
+    std::fs::write(outside.join("note.md"), "a\u{2014}b").unwrap();
+    let dir = temp_dir("symlink-root");
+    std::fs::write(dir.join("clean.md"), "clean").unwrap();
+    std::os::unix::fs::symlink(&outside, dir.join("linked")).unwrap();
+    let result = scan_tree(&dir);
+    assert_eq!(result.status, 0, "{}", result.stderr);
+    assert!(result.stdout.contains("em dash U+2014 count 0"));
+    assert!(result.stdout.contains("en dash U+2013 count 0"));
+    let control = scan_tree(&outside);
+    assert_eq!(control.status, 1);
+    assert!(control.stdout.contains("em dash U+2014 count 1"));
+}
+
+#[cfg(unix)]
+#[test]
 fn codepoint_scan_scans_a_file_whose_name_is_not_valid_utf8() {
     use std::os::unix::ffi::OsStringExt;
 
