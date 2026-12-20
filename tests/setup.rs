@@ -100,6 +100,14 @@ fn readme_status_states_one_hundred_of_one_hundred() {
     assert!(status.contains("c1533bbc5fcfb803c1511d677d36c3c3925f075d"));
 }
 
+fn if_value_is_false(value: &str) -> bool {
+    value
+        .trim()
+        .trim_matches(|c| c == '\'' || c == '"')
+        .to_lowercase()
+        == "false"
+}
+
 fn flush_step(step_lines: &mut Vec<String>, commands: &mut Vec<String>) {
     if step_lines.is_empty() {
         return;
@@ -108,11 +116,7 @@ fn flush_step(step_lines: &mut Vec<String>, commands: &mut Vec<String>) {
     let mut runs = Vec::new();
     for stripped in step_lines.iter() {
         if let Some(value) = stripped.strip_prefix("if:") {
-            let value = value
-                .trim()
-                .trim_matches(|c| c == '\'' || c == '"')
-                .to_lowercase();
-            if value == "false" {
+            if if_value_is_false(value) {
                 disabled = true;
             }
         }
@@ -177,11 +181,8 @@ fn run_commands_for_job(ci_text: &str, target_job: &str) -> Vec<String> {
             let value = stripped
                 .split_once(':')
                 .map(|(_, rest)| rest)
-                .unwrap_or_default()
-                .trim()
-                .trim_matches(|c| c == '\'' || c == '"')
-                .to_lowercase();
-            if value == "false" {
+                .unwrap_or_default();
+            if if_value_is_false(value) {
                 job_disabled = true;
             }
             continue;
@@ -376,12 +377,7 @@ fn ci_runs_the_binding_smoke_test() {
     let disabled = section.lines().any(|line| {
         let stripped = line.trim();
         let stripped = stripped.strip_prefix("- ").unwrap_or(stripped);
-        stripped.strip_prefix("if:").is_some_and(|rest| {
-            rest.trim()
-                .trim_matches(|c| c == '\'' || c == '"')
-                .to_lowercase()
-                == "false"
-        })
+        stripped.strip_prefix("if:").is_some_and(if_value_is_false)
     });
     assert!(!disabled, "the binding job is disabled with if: false");
 
@@ -481,11 +477,7 @@ fn ci_hygiene_holds(text: &str) -> Result<(), String> {
         }
         let unbulleted = line.strip_prefix("- ").unwrap_or(line);
         if let Some(rest) = unbulleted.strip_prefix("if:") {
-            let normalized = rest
-                .trim()
-                .trim_matches(|c| c == '\'' || c == '"')
-                .to_lowercase();
-            if normalized == "false" {
+            if if_value_is_false(rest) {
                 return Err(format!("disabled job or step: {line}"));
             }
         }
