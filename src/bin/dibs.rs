@@ -552,6 +552,17 @@ fn path_equals_value<'a>(
     }
 }
 
+/// Push one extra onto the extras, reporting a separator the
+/// subcommand did not consume ahead of the first extra that
+/// follows it.
+fn push_extra(extras: &mut Vec<String>, separator_pending: &mut bool, text: String) {
+    if *separator_pending {
+        extras.push("--".to_string());
+        *separator_pending = false;
+    }
+    extras.push(text);
+}
+
 /// Parse one subcommand's raw OsString arguments. Path options
 /// (--registry and --file) keep raw operating system bytes; every
 /// other token must be valid UTF-8 text. Option values are drawn
@@ -760,11 +771,11 @@ fn parse_sub(command: &str, tokens: &[OsString]) -> Result<SubArgs, ParserError>
                     continue;
                 }
                 Ok(None) => {
-                    if separator_pending {
-                        result.extras.push("--".to_string());
-                        separator_pending = false;
-                    }
-                    result.extras.push(token.to_string());
+                    push_extra(
+                        &mut result.extras,
+                        &mut separator_pending,
+                        token.to_string(),
+                    );
                     index += 1;
                     continue;
                 }
@@ -778,38 +789,52 @@ fn parse_sub(command: &str, tokens: &[OsString]) -> Result<SubArgs, ParserError>
             }
         }
         if !after_separator && is_option_like(token) {
-            if separator_pending {
-                result.extras.push("--".to_string());
-                separator_pending = false;
-            }
-            result.extras.push(token.to_string());
+            push_extra(
+                &mut result.extras,
+                &mut separator_pending,
+                token.to_string(),
+            );
             index += 1;
             continue;
         }
         if result.positionals.len() < positional_count {
             result.positionals.push(token.to_string());
         } else {
-            if separator_pending {
-                result.extras.push("--".to_string());
-                separator_pending = false;
-            }
-            result.extras.push(token.to_string());
+            push_extra(
+                &mut result.extras,
+                &mut separator_pending,
+                token.to_string(),
+            );
         }
         index += 1;
     }
     Ok(result)
 }
 
-fn option_text<'a>(args: &'a SubArgs, name: &str) -> Option<&'a str> {
-    args.options.iter().rev().find_map(|(seen, value)| {
-        if seen == name {
-            match value {
-                SubValue::Text(text) => Some(text.as_str()),
-                SubValue::Int(_) => None,
+/// Walk the parsed options in reverse and answer the
+/// caller's extraction at the first entry whose name
+/// matches and whose value the extraction takes. The one
+/// walk both named option lookups stand on.
+fn option_pick<'a, T>(
+    args: &'a SubArgs,
+    name: &str,
+    pick: impl Fn(&'a SubValue) -> Option<T>,
+) -> Option<T> {
+    args.options.iter().rev().find_map(
+        |(seen, value)| {
+            if seen == name {
+                pick(value)
+            } else {
+                None
             }
-        } else {
-            None
-        }
+        },
+    )
+}
+
+fn option_text<'a>(args: &'a SubArgs, name: &str) -> Option<&'a str> {
+    option_pick(args, name, |value| match value {
+        SubValue::Text(text) => Some(text.as_str()),
+        SubValue::Int(_) => None,
     })
 }
 
@@ -830,15 +855,9 @@ fn option_texts(args: &SubArgs, name: &str) -> Vec<String> {
 }
 
 fn option_int<'a>(args: &'a SubArgs, name: &str) -> Option<&'a Value> {
-    args.options.iter().rev().find_map(|(seen, value)| {
-        if seen == name {
-            match value {
-                SubValue::Int(value) => Some(value),
-                SubValue::Text(_) => None,
-            }
-        } else {
-            None
-        }
+    option_pick(args, name, |value| match value {
+        SubValue::Int(value) => Some(value),
+        SubValue::Text(_) => None,
     })
 }
 
@@ -877,16 +896,20 @@ fn require(command: &str, args: &SubArgs) -> Result<(), ParserError> {
     }
 }
 
+/// Write one line through a locked stream handle, and end
+/// the process quietly at exit 1 when the write fails. The
+/// one checked writer body both named writers stand on.
+fn write_line(mut handle: impl std::io::Write, args: std::fmt::Arguments) {
+    if writeln!(handle, "{args}").is_err() {
+        std::process::exit(1);
+    }
+}
+
 /// Write one line of command output through a locked stdout
 /// handle, and end the process quietly at exit 1 when the
 /// write fails (DB-A8).
 fn out_line(args: std::fmt::Arguments) {
-    use std::io::Write;
-    let stdout = std::io::stdout();
-    let mut lock = stdout.lock();
-    if writeln!(lock, "{args}").is_err() {
-        std::process::exit(1);
-    }
+    write_line(std::io::stdout().lock(), args);
 }
 
 /// Write raw text without appending an extra newline through a
@@ -903,12 +926,7 @@ fn out_raw(text: &str) {
 /// Write one line of error output through a locked stderr
 /// handle, with the same failure shape as out_line.
 fn err_line(args: std::fmt::Arguments) {
-    use std::io::Write;
-    let stderr = std::io::stderr();
-    let mut lock = stderr.lock();
-    if writeln!(lock, "{args}").is_err() {
-        std::process::exit(1);
-    }
+    write_line(std::io::stderr().lock(), args);
 }
 
 fn parser_fail(usage: &str, prog: &str, message: &str) -> ExitCode {

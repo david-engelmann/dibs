@@ -163,6 +163,14 @@ fn corrupt(message: String) -> Error {
     Error::Corrupt(format!("the registry is corrupt, {message}"))
 }
 
+/// Answer the failure for a registry file the operating
+/// system will not yield, the one sentence the read arm of
+/// read_document and the metadata arms of the absence
+/// establishment state for that case.
+fn registry_unreadable_error(err: &std::io::Error) -> Error {
+    Error::Failure(format!("the registry file cannot be read, {err}"))
+}
+
 /// A value at the untyped boundary of the protocol. The strict
 /// registry reader produces these, and the value level validators
 /// consume them, so a wrong shape is refused by the same code at
@@ -3230,6 +3238,39 @@ fn should_render_v2(document: &RegistryDoc) -> bool {
     document.history.iter().any(|event| event.kind == "reset")
 }
 
+/// Render one array section of the document, the indent 1
+/// key line and then either the empty brackets or the
+/// bracketed walk that indents each element, renders it,
+/// and places a comma after every element but the last.
+/// The one section body the items and history sections
+/// of the rendered document stand on.
+fn render_section<T>(
+    out: &mut String,
+    key: &str,
+    entries: &[T],
+    render: impl Fn(&T, usize, &mut String),
+) {
+    write_indent(out, 1);
+    escape_json_string(key, out);
+    out.push_str(": ");
+    if entries.is_empty() {
+        out.push_str("[]");
+    } else {
+        out.push_str("[\n");
+        let count = entries.len();
+        for (index, entry) in entries.iter().enumerate() {
+            write_indent(out, 2);
+            render(entry, 2, out);
+            if index + 1 < count {
+                out.push(',');
+            }
+            out.push('\n');
+        }
+        write_indent(out, 1);
+        out.push(']');
+    }
+}
+
 /// Render a document in dibs-registry/1 when only /1 features
 /// stand, or dibs-registry/2 once promoted (DB-14, DB-21).
 fn render_registry_doc(document: &RegistryDoc) -> String {
@@ -3252,49 +3293,15 @@ fn render_registry_doc(document: &RegistryDoc) -> String {
         }
         out.push_str(",\n");
     }
-    write_indent(&mut out, 1);
-    escape_json_string("items", &mut out);
-    out.push_str(": ");
-    if document.items.is_empty() {
-        out.push_str("[]");
-    } else {
-        out.push_str("[\n");
-        let count = document.items.len();
-        for (index, item) in document.items.iter().enumerate() {
-            write_indent(&mut out, 2);
-            if v2 {
-                render_item_v2(item, 2, &mut out);
-            } else {
-                render_item(&item.core, 2, &mut out);
-            }
-            if index + 1 < count {
-                out.push(',');
-            }
-            out.push('\n');
+    render_section(&mut out, "items", &document.items, |item, level, out| {
+        if v2 {
+            render_item_v2(item, level, out);
+        } else {
+            render_item(&item.core, level, out);
         }
-        write_indent(&mut out, 1);
-        out.push(']');
-    }
+    });
     out.push_str(",\n");
-    write_indent(&mut out, 1);
-    escape_json_string("history", &mut out);
-    out.push_str(": ");
-    if document.history.is_empty() {
-        out.push_str("[]");
-    } else {
-        out.push_str("[\n");
-        let count = document.history.len();
-        for (index, event) in document.history.iter().enumerate() {
-            write_indent(&mut out, 2);
-            render_event(event, 2, &mut out);
-            if index + 1 < count {
-                out.push(',');
-            }
-            out.push('\n');
-        }
-        write_indent(&mut out, 1);
-        out.push(']');
-    }
+    render_section(&mut out, "history", &document.history, render_event);
     out.push_str("\n}");
     out
 }
@@ -3451,6 +3458,13 @@ fn decode_utf32(bytes: &[u8], little_endian: bool) -> std::result::Result<String
     Ok(out)
 }
 
+/// Answer the publish failure, the one sentence every stage
+/// of the publish path wraps its error in, the random draw,
+/// the temporary open, and the staged write and rename.
+fn publish_failure<E: std::fmt::Display>(err: &E) -> Error {
+    Error::Failure(format!("the registry could not be published, {err}"))
+}
+
 /// Open the temporary file a publish stages its document in.
 /// The open creates the file exclusively, so a plant standing
 /// at the temporary name, a symlink to a victim file among
@@ -3463,8 +3477,7 @@ fn open_publish_temp(path: &Path) -> std::io::Result<File> {
 /// Draw the four random bytes a publish temporary name carries.
 fn draw_publish_suffix() -> Result<[u8; 4]> {
     let mut random = [0u8; 4];
-    getrandom::fill(&mut random)
-        .map_err(|err| Error::Failure(format!("the registry could not be published, {err}")))?;
+    getrandom::fill(&mut random).map_err(|err| publish_failure(&err))?;
     Ok(random)
 }
 
@@ -3490,9 +3503,7 @@ fn create_publish_temp(
             Ok(handle) => return Ok((temp, handle)),
             Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => continue,
             Err(err) => {
-                return Err(Error::Failure(format!(
-                    "the registry could not be published, {err}"
-                )));
+                return Err(publish_failure(&err));
             }
         }
     }
@@ -4054,9 +4065,7 @@ impl Registry {
                 return Ok(empty_registry_doc())
             }
             Err(err) => {
-                return Err(Error::Failure(format!(
-                    "the registry file cannot be read, {err}"
-                )))
+                return Err(registry_unreadable_error(&err));
             }
         };
         let text = decode_document_bytes(raw)
@@ -4105,9 +4114,7 @@ impl Registry {
         })();
         if let Err(err) = staged {
             let _ = std::fs::remove_file(&temp);
-            return Err(Error::Failure(format!(
-                "the registry could not be published, {err}"
-            )));
+            return Err(publish_failure(&err));
         }
         #[cfg(unix)]
         if let Some(dir) = self.parent_dir() {
@@ -4147,23 +4154,17 @@ impl Registry {
                     match std::fs::metadata(ancestor) {
                         Ok(meta) if meta.is_dir() => break,
                         Ok(_) => {
-                            return Err(Error::Failure(format!(
-                                "the registry file cannot be read, {err}"
-                            )));
+                            return Err(registry_unreadable_error(&err));
                         }
                         Err(anc_err) if anc_err.kind() == std::io::ErrorKind::NotFound => continue,
                         Err(anc_err) => {
-                            return Err(Error::Failure(format!(
-                                "the registry file cannot be read, {anc_err}"
-                            )));
+                            return Err(registry_unreadable_error(&anc_err));
                         }
                     }
                 }
                 Ok(true)
             }
-            Err(err) => Err(Error::Failure(format!(
-                "the registry file cannot be read, {err}"
-            ))),
+            Err(err) => Err(registry_unreadable_error(&err)),
         }
     }
 

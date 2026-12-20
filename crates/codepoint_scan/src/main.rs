@@ -11,8 +11,10 @@
 //! directory the gitignore names, and the scanner must be able to
 //! run over a tree the local gate has already built in. The scan
 //! root defaults to the current directory, where the setup scanner
-//! defaulted to the root of the repo it shipped in, and the gate
-//! names the root explicitly either way. A scan root that does not
+//! defaulted to the root of the repo it shipped in, and this repo's
+//! gate runs the scan from the root of the tree it gates, so the
+//! current directory the port defaults to is that root and no root
+//! argument is named. A scan root that does not
 //! stand is a scan error at exit 2, where the setup scanner exited
 //! 0 with zero counts. A file that cannot be read is a clean scan
 //! error at exit 2, where the setup scanner let the failure escape
@@ -133,21 +135,20 @@ fn scan(root: &Path) -> Result<(usize, usize), ScanError> {
 /// checked writer shape the command line takes for DB-A8
 /// with the exit this binary reserves for its errors.
 fn out_line(args: std::fmt::Arguments) {
-    use std::io::Write;
-    let stdout = std::io::stdout();
-    let mut lock = stdout.lock();
-    if writeln!(lock, "{args}").is_err() {
-        std::process::exit(2);
-    }
+    write_line(std::io::stdout().lock(), args);
 }
 
 /// Write the scan error line through a locked stderr
 /// handle, with the same failure shape as out_line.
 fn err_line(args: std::fmt::Arguments) {
-    use std::io::Write;
-    let stderr = std::io::stderr();
-    let mut lock = stderr.lock();
-    if writeln!(lock, "{args}").is_err() {
+    write_line(std::io::stderr().lock(), args);
+}
+
+/// Write one line through a locked stream handle, and end
+/// the process at the scan error exit when the write fails.
+/// The one checked writer body both named writers stand on.
+fn write_line(mut handle: impl std::io::Write, args: std::fmt::Arguments) {
+    if writeln!(handle, "{args}").is_err() {
         std::process::exit(2);
     }
 }
