@@ -811,16 +811,30 @@ fn parse_sub(command: &str, tokens: &[OsString]) -> Result<SubArgs, ParserError>
     Ok(result)
 }
 
-fn option_text<'a>(args: &'a SubArgs, name: &str) -> Option<&'a str> {
-    args.options.iter().rev().find_map(|(seen, value)| {
-        if seen == name {
-            match value {
-                SubValue::Text(text) => Some(text.as_str()),
-                SubValue::Int(_) => None,
+/// Walk the parsed options in reverse and answer the
+/// caller's extraction at the first entry whose name
+/// matches and whose value the extraction takes. The one
+/// walk both named option lookups stand on.
+fn option_pick<'a, T>(
+    args: &'a SubArgs,
+    name: &str,
+    pick: impl Fn(&'a SubValue) -> Option<T>,
+) -> Option<T> {
+    args.options.iter().rev().find_map(
+        |(seen, value)| {
+            if seen == name {
+                pick(value)
+            } else {
+                None
             }
-        } else {
-            None
-        }
+        },
+    )
+}
+
+fn option_text<'a>(args: &'a SubArgs, name: &str) -> Option<&'a str> {
+    option_pick(args, name, |value| match value {
+        SubValue::Text(text) => Some(text.as_str()),
+        SubValue::Int(_) => None,
     })
 }
 
@@ -841,15 +855,9 @@ fn option_texts(args: &SubArgs, name: &str) -> Vec<String> {
 }
 
 fn option_int<'a>(args: &'a SubArgs, name: &str) -> Option<&'a Value> {
-    args.options.iter().rev().find_map(|(seen, value)| {
-        if seen == name {
-            match value {
-                SubValue::Int(value) => Some(value),
-                SubValue::Text(_) => None,
-            }
-        } else {
-            None
-        }
+    option_pick(args, name, |value| match value {
+        SubValue::Int(value) => Some(value),
+        SubValue::Text(_) => None,
     })
 }
 
