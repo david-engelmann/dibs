@@ -3279,6 +3279,62 @@ fn cli_claim_with_an_unwritable_stdout_exits_1_and_the_lease_stands() {
 
 #[cfg(unix)]
 #[test]
+fn cli_history_with_an_unwritable_stdout_exits_1_without_a_panic() {
+    // The history arm shares the board arm's checked failure
+    // shape (DB-A8), and DB-P55 seats the pin at the history
+    // arm's own seat, where no pin drove it before. The history
+    // prints through the buffered writer DB-P48 seated, so a
+    // stream that refuses the write surfaces at the flush held
+    // across the loop, and a form that let a failed write or a
+    // failed flush on this arm pass would answer exit 0 over a
+    // stream that took nothing, where the standing shape
+    // answers exit 1 with no panic text. The staging mirrors
+    // the board pin beside it, a closed reader pipe everywhere
+    // and /dev/full where the device stands, for the reasons
+    // that pin records.
+    use std::process::Stdio;
+
+    let dir = temp_dir("cli-history-full");
+    let registry = make_registry(&dir);
+    registry
+        .offer("task-one", "a synthetic task", &t0())
+        .unwrap();
+    registry.claim("task-one", "agent-a", 60, &at(0)).unwrap();
+
+    let (reader, writer) = std::io::pipe().unwrap();
+    drop(reader);
+    let pipe_out = Command::new(env!("CARGO_BIN_EXE_dibs"))
+        .arg("--registry")
+        .arg(dir.join("registry.json"))
+        .arg("history")
+        .stdout(Stdio::from(writer))
+        .output()
+        .unwrap();
+    assert_eq!(pipe_out.status.code(), Some(1));
+    let pipe_stderr = String::from_utf8_lossy(&pipe_out.stderr).into_owned();
+    assert!(!pipe_stderr.contains("panicked"), "{pipe_stderr}");
+    assert!(
+        !pipe_stderr.contains("failed printing to stdout"),
+        "{pipe_stderr}"
+    );
+
+    if let Ok(full) = std::fs::OpenOptions::new().write(true).open("/dev/full") {
+        let output = Command::new(env!("CARGO_BIN_EXE_dibs"))
+            .arg("--registry")
+            .arg(dir.join("registry.json"))
+            .arg("history")
+            .stdout(Stdio::from(full))
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(1));
+        let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
+        assert!(!stderr.contains("panicked"), "{stderr}");
+        assert!(!stderr.contains("failed printing to stdout"), "{stderr}");
+    }
+}
+
+#[cfg(unix)]
+#[test]
 fn cli_invalid_command_word_refuses_before_the_arguments_after_it_are_converted() {
     // The command word is judged where it is taken (DB-A49), so
     // an unlisted word refuses as an invalid choice whatever
