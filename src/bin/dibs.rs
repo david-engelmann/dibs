@@ -320,15 +320,21 @@ fn is_option_like(token: &str) -> bool {
     }
     // A token in the shape of a negative number is positional,
     // as argparse's negative number matcher holds when no
-    // option looks like a negative number. The digits of that
-    // shape are the decimal digits of the Python grammar, the
-    // same set the integer conversion below accepts.
+    // option looks like a negative number. The matcher takes
+    // two shapes, a body of digits alone or a body of digits
+    // and one dot with at least one digit after the dot, and
+    // the digits of those shapes are the decimal digits of
+    // the Python grammar, the same set the integer conversion
+    // below accepts.
     let body = &token[1..];
-    let digits: String = body.chars().filter(|c| *c != '.').collect();
-    if !digits.is_empty() && digits.chars().all(|c| py_digit_value(c).is_some()) {
-        return false;
-    }
-    true
+    let is_digit = |c: char| py_digit_value(c).is_some();
+    let negative_number = match body.split_once('.') {
+        None => body.chars().all(is_digit),
+        Some((head, tail)) => {
+            head.chars().all(is_digit) && !tail.is_empty() && tail.chars().all(is_digit)
+        }
+    };
+    !negative_number
 }
 
 /// Resolve a long option token against the candidates of one
@@ -861,6 +867,14 @@ fn option_int<'a>(args: &'a SubArgs, name: &str) -> Option<&'a Value> {
     })
 }
 
+/// Answer the required arguments sentence from the missing
+/// arguments, the one message require and the two dispatch
+/// seats state for the arguments the parser reports as
+/// missing.
+fn required_message(missing: &str) -> String {
+    format!("the following arguments are required: {missing}")
+}
+
 fn require(command: &str, args: &SubArgs) -> Result<(), ParserError> {
     let mut missing: Vec<String> = Vec::new();
     for (index, name) in required_positionals(command).iter().enumerate() {
@@ -888,10 +902,7 @@ fn require(command: &str, args: &SubArgs) -> Result<(), ParserError> {
         Err(parser_error(
             sub_usage(command),
             &format!("dibs {command}"),
-            format!(
-                "the following arguments are required: {}",
-                missing.join(", ")
-            ),
+            required_message(&missing.join(", ")),
         ))
     }
 }
@@ -1489,10 +1500,7 @@ fn dispatch(argv: &[OsString]) -> Result<ExitCode, Error> {
         return Ok(parser_fail(
             MAIN_USAGE,
             "dibs",
-            &format!(
-                "the following arguments are required: {}",
-                missing.join(", ")
-            ),
+            &required_message(&missing.join(", ")),
         ));
     };
     let args = match parse_sub(&command, sub_slice) {
@@ -1544,7 +1552,7 @@ fn dispatch(argv: &[OsString]) -> Result<ExitCode, Error> {
         return Ok(parser_fail(
             MAIN_USAGE,
             "dibs",
-            "the following arguments are required: --registry",
+            &required_message("--registry"),
         ));
     };
     extras.extend(args.extras.iter().cloned());

@@ -710,6 +710,61 @@ fn invalid_name_message_escapes_private_use_characters() {
     );
 }
 
+#[test]
+fn invalid_name_message_escapes_an_unassigned_character() {
+    // Python counts the unassigned codepoints of Unicode 15.0.0
+    // as not printable, so its repr renders them as hex escapes,
+    // and the refusal message does the same. On the code before
+    // the fix the raw character stood in the message and no
+    // escape appeared.
+    let error = expect_error(validate_name(
+        &Value::Str("agent-\u{0378}".to_string()),
+        "holder",
+    ));
+    assert!(matches!(error, Error::InvalidName(_)), "{error:?}");
+    assert!(error.message().contains("\\u0378"), "{}", error.message());
+    assert!(!error.message().contains('\u{0378}'), "{}", error.message());
+}
+
+#[test]
+fn invalid_name_message_renders_a_limbu_character_raw() {
+    // Python counts U+1944 as printable, so its repr renders it
+    // raw, and the refusal message does the same. On the code
+    // before the fix the character stood in the exclusion list
+    // and the message carried its hex escape instead.
+    let error = expect_error(validate_name(
+        &Value::Str("agent-\u{1944}".to_string()),
+        "holder",
+    ));
+    assert!(matches!(error, Error::InvalidName(_)), "{error:?}");
+    assert!(error.message().contains('\u{1944}'), "{}", error.message());
+    assert!(!error.message().contains("\\u1944"), "{}", error.message());
+}
+
+#[test]
+fn invalid_name_message_escapes_an_egyptian_format_control() {
+    // Python counts the Egyptian hieroglyph format controls as
+    // not printable, so its repr renders them as hex escapes,
+    // and the refusal message does the same. On the code before
+    // the fix the raw character stood in the message and no
+    // escape appeared.
+    let error = expect_error(validate_name(
+        &Value::Str("agent-\u{13430}".to_string()),
+        "holder",
+    ));
+    assert!(matches!(error, Error::InvalidName(_)), "{error:?}");
+    assert!(
+        error.message().contains("\\U00013430"),
+        "{}",
+        error.message()
+    );
+    assert!(
+        !error.message().contains('\u{13430}'),
+        "{}",
+        error.message()
+    );
+}
+
 macro_rules! good_name {
     ($name:ident, $value:expr) => {
         #[test]
@@ -2519,6 +2574,142 @@ fn cli_top_level_registry_prefix_in_equals_form() {
     assert_eq!(offered.stdout, "offered task-one\n");
     let board = run_cli(&[reg.as_str(), "board"], 0);
     assert_eq!(board.stdout, "task-one open epoch=0\n");
+}
+
+#[test]
+fn cli_registry_value_ending_in_a_dot_is_an_option() {
+    // The reference parser's negative number matcher takes a
+    // body of digits alone or digits and one dot with a digit
+    // after it, so a token ending in a dot is an option to it,
+    // and the registry option refuses it as its value with the
+    // expected one argument error. On the code before the fix
+    // the matcher stripped every dot and took the token as the
+    // registry path itself.
+    let refused = run_cli(&["--registry", "-5.", "board"], 2);
+    assert_eq!(refused.stdout, "");
+    assert!(
+        refused
+            .stderr
+            .contains("error: argument --registry: expected one argument"),
+        "{}",
+        refused.stderr
+    );
+}
+
+#[test]
+fn cli_note_value_with_two_dots_is_an_option() {
+    // At the subcommand value seat the same shape classes as
+    // an option, so the note option refuses it as its value.
+    // On the code before the fix the offer took the token as
+    // the note and succeeded.
+    let dir = temp_dir("cli-note-two-dots");
+    let path = dir.join("registry.json");
+    let path = path.to_str().unwrap();
+    let refused = run_cli(
+        &["--registry", path, "offer", "task-one", "--note", "-1.2.3"],
+        2,
+    );
+    assert_eq!(refused.stdout, "");
+    assert!(
+        refused
+            .stderr
+            .contains("error: argument --note: expected one argument"),
+        "{}",
+        refused.stderr
+    );
+}
+
+#[test]
+fn cli_token_value_ending_in_a_dot_is_an_option() {
+    // At the token seat the shape classes as an option, so
+    // the token option refuses it as its value. On the code
+    // before the fix the release took the token and answered
+    // the possession refusal at exit 1.
+    let dir = temp_dir("cli-token-trailing-dot");
+    let path = dir.join("registry.json");
+    let path = path.to_str().unwrap();
+    run_cli(&["--registry", path, "offer", "task-one"], 0);
+    let claimed = run_cli(
+        &[
+            "--registry",
+            path,
+            "claim",
+            "task-one",
+            "--holder",
+            "agent-a",
+            "--ttl",
+            "600",
+        ],
+        0,
+    );
+    let token = claimed
+        .stdout
+        .lines()
+        .next()
+        .unwrap()
+        .split_once(' ')
+        .unwrap()
+        .1
+        .to_string();
+    let refused = run_cli(
+        &[
+            "--registry",
+            path,
+            "release",
+            "task-one",
+            "--holder",
+            "agent-a",
+            "--token",
+            "-5.",
+            "--epoch",
+            "1",
+        ],
+        2,
+    );
+    assert_eq!(refused.stdout, "");
+    assert!(
+        refused
+            .stderr
+            .contains("error: argument --token: expected one argument"),
+        "{}",
+        refused.stderr
+    );
+    // The lease stands untouched by the refused release.
+    let released = run_cli(
+        &[
+            "--registry",
+            path,
+            "release",
+            "task-one",
+            "--holder",
+            "agent-a",
+            &format!("--token={token}"),
+            "--epoch",
+            "1",
+        ],
+        0,
+    );
+    assert_eq!(released.stdout, "released task-one\n");
+}
+
+#[test]
+fn cli_negative_number_values_stand_as_values() {
+    // The control: the matcher's own shapes, digits alone,
+    // digits and a dot with digits after it, and a dot with
+    // digits after it, are taken as values exactly as they
+    // are taken on the code before the fix, here as the note
+    // of an offer that succeeds.
+    let dir = temp_dir("cli-negative-values");
+    let path = dir.join("registry.json");
+    let path = path.to_str().unwrap();
+    for (item, note) in [
+        ("task-one", "-5"),
+        ("task-two", "-5.5"),
+        ("task-three", "-.5"),
+    ] {
+        let offered = run_cli(&["--registry", path, "offer", item, "--note", note], 0);
+        assert_eq!(offered.stdout, format!("offered {item}\n"));
+    }
 }
 
 #[test]
