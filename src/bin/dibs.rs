@@ -861,6 +861,14 @@ fn option_int<'a>(args: &'a SubArgs, name: &str) -> Option<&'a Value> {
     })
 }
 
+/// Answer the required arguments sentence from the missing
+/// arguments, the one message require and the two dispatch
+/// seats state for the arguments the parser reports as
+/// missing.
+fn required_message(missing: &str) -> String {
+    format!("the following arguments are required: {missing}")
+}
+
 fn require(command: &str, args: &SubArgs) -> Result<(), ParserError> {
     let mut missing: Vec<String> = Vec::new();
     for (index, name) in required_positionals(command).iter().enumerate() {
@@ -888,10 +896,7 @@ fn require(command: &str, args: &SubArgs) -> Result<(), ParserError> {
         Err(parser_error(
             sub_usage(command),
             &format!("dibs {command}"),
-            format!(
-                "the following arguments are required: {}",
-                missing.join(", ")
-            ),
+            required_message(&missing.join(", ")),
         ))
     }
 }
@@ -1489,10 +1494,7 @@ fn dispatch(argv: &[OsString]) -> Result<ExitCode, Error> {
         return Ok(parser_fail(
             MAIN_USAGE,
             "dibs",
-            &format!(
-                "the following arguments are required: {}",
-                missing.join(", ")
-            ),
+            &required_message(&missing.join(", ")),
         ));
     };
     let args = match parse_sub(&command, sub_slice) {
@@ -1544,7 +1546,7 @@ fn dispatch(argv: &[OsString]) -> Result<ExitCode, Error> {
         return Ok(parser_fail(
             MAIN_USAGE,
             "dibs",
-            "the following arguments are required: --registry",
+            &required_message("--registry"),
         ));
     };
     extras.extend(args.extras.iter().cloned());
