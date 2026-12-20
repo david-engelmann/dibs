@@ -139,10 +139,19 @@ fn codepoint_scan_counts_repeated_dashes_in_one_file() {
     std::fs::write(dir.join("note.md"), "a\u{2014}b\u{2014}c\u{2013}d").unwrap();
     let result = scan_tree(&dir);
     assert_eq!(result.status, 1);
-    assert!(result.stdout.contains("em dash U+2014 count 2"));
-    assert!(result.stdout.contains("en dash U+2013 count 1"));
+    let lines: Vec<&str> = result.stdout.lines().collect();
+    assert!(
+        lines.contains(&"em dash U+2014 count 2"),
+        "{}",
+        result.stdout
+    );
+    assert!(
+        lines.contains(&"en dash U+2013 count 1"),
+        "{}",
+        result.stdout
+    );
     let hit_line = format!("{}: em dash 2, en dash 1", dir.join("note.md").display());
-    assert!(result.stdout.contains(&hit_line), "{}", result.stdout);
+    assert!(lines.contains(&hit_line.as_str()), "{}", result.stdout);
 }
 
 #[test]
