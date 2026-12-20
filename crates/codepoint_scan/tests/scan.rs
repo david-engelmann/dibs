@@ -345,6 +345,36 @@ fn codepoint_scan_takes_a_non_unicode_root_without_panicking() {
 
 #[cfg(unix)]
 #[test]
+fn codepoint_scan_scans_a_file_whose_name_is_not_valid_utf8() {
+    use std::os::unix::ffi::OsStringExt;
+
+    // The module doc states every file the walk reaches is
+    // scanned whatever its name, and the walk pushes the
+    // files it reaches by path without consulting their
+    // names. The one name conversion in the walk judges the
+    // directories alone, for the excluded names test. A form
+    // that carried that conversion to the files, skipping an
+    // entry whose name does not convert cleanly, would pass
+    // every pin standing, because every staged file inside a
+    // tree carries a plain ASCII name. This pin stages a file
+    // whose name carries a 0xFF byte holding one em dash
+    // beside a clean control file. Where the filesystem
+    // rejects the staged name the pin stands down, the shape
+    // the non unicode root pin above carries for its staged
+    // directory.
+    let dir = temp_dir("non-utf8-file-name");
+    std::fs::write(dir.join("clean.md"), "clean").unwrap();
+    let odd_name = std::ffi::OsString::from_vec(b"bad\xffname.md".to_vec());
+    if std::fs::write(dir.join(&odd_name), "a\u{2014}b").is_err() {
+        return;
+    }
+    let result = scan_tree(&dir);
+    assert_eq!(result.status, 1, "{}", result.stderr);
+    assert!(result.stdout.contains("em dash U+2014 count 1"));
+}
+
+#[cfg(unix)]
+#[test]
 fn codepoint_scan_with_a_closed_stdout_pipe_exits_2_without_a_panic() {
     use std::process::Stdio;
 
