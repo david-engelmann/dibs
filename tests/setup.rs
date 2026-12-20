@@ -100,6 +100,14 @@ fn readme_status_states_one_hundred_of_one_hundred() {
     assert!(status.contains("c1533bbc5fcfb803c1511d677d36c3c3925f075d"));
 }
 
+fn if_value_is_false(value: &str) -> bool {
+    value
+        .trim()
+        .trim_matches(|c| c == '\'' || c == '"')
+        .to_lowercase()
+        == "false"
+}
+
 fn flush_step(step_lines: &mut Vec<String>, commands: &mut Vec<String>) {
     if step_lines.is_empty() {
         return;
@@ -108,11 +116,7 @@ fn flush_step(step_lines: &mut Vec<String>, commands: &mut Vec<String>) {
     let mut runs = Vec::new();
     for stripped in step_lines.iter() {
         if let Some(value) = stripped.strip_prefix("if:") {
-            let value = value
-                .trim()
-                .trim_matches(|c| c == '\'' || c == '"')
-                .to_lowercase();
-            if value == "false" {
+            if if_value_is_false(value) {
                 disabled = true;
             }
         }
@@ -177,11 +181,8 @@ fn run_commands_for_job(ci_text: &str, target_job: &str) -> Vec<String> {
             let value = stripped
                 .split_once(':')
                 .map(|(_, rest)| rest)
-                .unwrap_or_default()
-                .trim()
-                .trim_matches(|c| c == '\'' || c == '"')
-                .to_lowercase();
-            if value == "false" {
+                .unwrap_or_default();
+            if if_value_is_false(value) {
                 job_disabled = true;
             }
             continue;
@@ -376,12 +377,7 @@ fn ci_runs_the_binding_smoke_test() {
     let disabled = section.lines().any(|line| {
         let stripped = line.trim();
         let stripped = stripped.strip_prefix("- ").unwrap_or(stripped);
-        stripped.strip_prefix("if:").is_some_and(|rest| {
-            rest.trim()
-                .trim_matches(|c| c == '\'' || c == '"')
-                .to_lowercase()
-                == "false"
-        })
+        stripped.strip_prefix("if:").is_some_and(if_value_is_false)
     });
     assert!(!disabled, "the binding job is disabled with if: false");
 
@@ -481,11 +477,7 @@ fn ci_hygiene_holds(text: &str) -> Result<(), String> {
         }
         let unbulleted = line.strip_prefix("- ").unwrap_or(line);
         if let Some(rest) = unbulleted.strip_prefix("if:") {
-            let normalized = rest
-                .trim()
-                .trim_matches(|c| c == '\'' || c == '"')
-                .to_lowercase();
-            if normalized == "false" {
+            if if_value_is_false(rest) {
                 return Err(format!("disabled job or step: {line}"));
             }
         }
@@ -516,8 +508,13 @@ fn ci_carries_the_fleet_credential_hygiene() {
     assert!(ci_hygiene_holds(&elevated).is_err());
     let write_all = text.replace("permissions:\n  contents: read", "permissions: write-all");
     assert!(ci_hygiene_holds(&write_all).is_err());
-    let disabled_cross = text.replace("  cross-platform:\n", "  cross-platform:\n    if: false\n");
-    assert!(ci_hygiene_holds(&disabled_cross).is_err());
+    for flag in ["false", "\"false\"", "'false'", "False"] {
+        let disabled_cross = text.replace(
+            "  cross-platform:\n",
+            &format!("  cross-platform:\n    if: {flag}\n"),
+        );
+        assert!(ci_hygiene_holds(&disabled_cross).is_err());
+    }
 
     assert!(!text.contains("rust-toolchain@master"));
     let toolchain_lines: Vec<&str> = text
@@ -547,7 +544,7 @@ fn ci_gate_parser_skips_a_step_disabled_with_if_false() {
     let ci_text = read(".github/workflows/ci.yml");
     let gate_step = "      - name: Run the local gate\n        run: cargo test";
     assert!(ci_text.contains(gate_step));
-    for flag in ["false", "\"false\""] {
+    for flag in ["false", "\"false\"", "'false'", "False"] {
         let disabled = ci_text.replace(
             gate_step,
             &format!(
@@ -565,7 +562,7 @@ fn ci_gate_parser_rejects_a_job_disabled_with_if_false() {
     let ci_text = read(".github/workflows/ci.yml");
     let job_head = "  test:\n    runs-on: ubuntu-latest";
     assert!(ci_text.contains(job_head));
-    for flag in ["false", "\"false\""] {
+    for flag in ["false", "\"false\"", "'false'", "False"] {
         let disabled = ci_text.replace(
             job_head,
             &format!("  test:\n    if: {flag}\n    runs-on: ubuntu-latest"),
@@ -667,7 +664,7 @@ fn roadmap_and_manifest_versions_and_python_smoke_count_stay_in_sync() {
         .lines()
         .filter(|line| line.trim() == "#[test]")
         .count();
-    assert_eq!(scan_tests, 23);
+    assert_eq!(scan_tests, 25);
     let setup_tests = read("tests/setup.rs")
         .lines()
         .filter(|line| line.trim() == "#[test]")
@@ -682,9 +679,9 @@ fn roadmap_and_manifest_versions_and_python_smoke_count_stay_in_sync() {
     let readme = read("README.md");
     let status = status_section(&readme);
     let expected_census = format!(
-        "The Rust workspace suite carries 233 tests across 210 root `dibs-ai` tests and \
-         {scan_tests} `codepoint_scan` tests, running 232 on Unix (209 root and 23 scanner) \
-         and 216 on Windows (200 root and 16 scanner), and the Python binding smoke test \
+        "The Rust workspace suite carries 235 tests across 210 root `dibs-ai` tests and \
+         {scan_tests} `codepoint_scan` tests, running 234 on Unix (209 root and 25 scanner) \
+         and 218 on Windows (200 root and 18 scanner), and the Python binding smoke test \
          carries {py_count},"
     );
     assert!(

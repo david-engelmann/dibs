@@ -3857,7 +3857,9 @@ fn render_fields(fields: &[FieldRenderer], level: usize, out: &mut String) {
     let count = fields.len();
     for (index, (key, render)) in fields.iter().enumerate() {
         write_indent(out, level + 1);
-        escape_json_string(key, out);
+        out.push('"');
+        out.push_str(key);
+        out.push('"');
         out.push_str(": ");
         render(out);
         if index + 1 < count {
@@ -4733,67 +4735,62 @@ impl Registry {
     /// registry file when no lock file stands or the directory
     /// or filesystem is read only (DB-16).
     fn lock_shared_read(&self) -> Result<Option<LockGuard>> {
+        Self::acquire_lock(&self.lock_path, "registry", false)
+    }
+
+    /// The one lock acquisition body, carried once for the
+    /// shared and exclusive forms (DB-P132). The exclusive
+    /// flag builds the open options, picks the lock call, and
+    /// closes the open error fallthrough the shared form
+    /// takes under DB-16, and the empty answer stands only
+    /// where the flag does not. The attempt five identity
+    /// refusal answers through DB-P62's homed constructor
+    /// where the target is the registry and through the
+    /// parameterized form the exclusive seats carry where
+    /// the target is the archive, the division DB-P171's
+    /// candidate records.
+    fn acquire_lock(
+        lock_path: &Path,
+        target_label: &str,
+        exclusive: bool,
+    ) -> Result<Option<LockGuard>> {
         for attempt in 1..=5 {
             let mut options = OpenOptions::new();
-            options.read(true);
+            if exclusive {
+                options.read(true).write(true).create(true).truncate(false);
+            } else {
+                options.read(true);
+            }
             #[cfg(windows)]
             {
                 use std::os::windows::fs::OpenOptionsExt;
                 options.share_mode(0x0000_0001 | 0x0000_0002);
             }
-            let file = match options.open(&self.lock_path) {
+            let file = match options.open(lock_path) {
                 Ok(file) => file,
                 Err(err)
-                    if matches!(
-                        err.kind(),
-                        std::io::ErrorKind::NotFound
-                            | std::io::ErrorKind::PermissionDenied
-                            | std::io::ErrorKind::ReadOnlyFilesystem
-                    ) =>
+                    if !exclusive
+                        && matches!(
+                            err.kind(),
+                            std::io::ErrorKind::NotFound
+                                | std::io::ErrorKind::PermissionDenied
+                                | std::io::ErrorKind::ReadOnlyFilesystem
+                        ) =>
                 {
                     return Ok(None);
                 }
                 Err(err) => {
                     return Err(Error::Failure(format!(
-                        "the lock file beside the registry cannot be opened, {err}"
+                        "the lock file beside the {target_label} cannot be opened, {err}"
                     )));
                 }
             };
-            file.lock_shared().map_err(|err| {
-                Error::Failure(format!(
-                    "the lock file beside the registry cannot be locked, {err}"
-                ))
-            })?;
-            let guard = LockGuard {
-                file,
-                #[cfg(unix)]
-                lock_path: self.lock_path.clone(),
+            let locked = if exclusive {
+                file.lock()
+            } else {
+                file.lock_shared()
             };
-            if guard.identity_holds() {
-                return Ok(Some(guard));
-            }
-            if attempt == 5 {
-                return Err(lock_identity_error(&self.lock_path));
-            }
-        }
-        unreachable!()
-    }
-
-    fn lock_exclusive_at(lock_path: &Path, target_label: &str) -> Result<LockGuard> {
-        for attempt in 1..=5 {
-            let mut options = OpenOptions::new();
-            options.read(true).write(true).create(true).truncate(false);
-            #[cfg(windows)]
-            {
-                use std::os::windows::fs::OpenOptionsExt;
-                options.share_mode(0x0000_0001 | 0x0000_0002);
-            }
-            let file = options.open(lock_path).map_err(|err| {
-                Error::Failure(format!(
-                    "the lock file beside the {target_label} cannot be opened, {err}"
-                ))
-            })?;
-            file.lock().map_err(|err| {
+            locked.map_err(|err| {
                 Error::Failure(format!(
                     "the lock file beside the {target_label} cannot be locked, {err}"
                 ))
@@ -4804,17 +4801,28 @@ impl Registry {
                 lock_path: lock_path.to_path_buf(),
             };
             if guard.identity_holds() {
-                return Ok(guard);
+                return Ok(Some(guard));
             }
             if attempt == 5 {
-                return Err(Error::Failure(format!(
-                    "the lock file at {} is not the file this command locked, \
-                     so the {target_label} was left unchanged",
-                    lock_path.display()
-                )));
+                return Err(if target_label == "registry" {
+                    lock_identity_error(lock_path)
+                } else {
+                    Error::Failure(format!(
+                        "the lock file at {} is not the file this command locked, \
+                         so the {target_label} was left unchanged",
+                        lock_path.display()
+                    ))
+                });
             }
         }
         unreachable!()
+    }
+
+    fn lock_exclusive_at(lock_path: &Path, target_label: &str) -> Result<LockGuard> {
+        match Self::acquire_lock(lock_path, target_label, true)? {
+            Some(guard) => Ok(guard),
+            None => unreachable!(),
+        }
     }
 
     /// Take an exclusive lock on the sibling lock file, creating
