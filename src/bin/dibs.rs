@@ -976,13 +976,6 @@ fn ttl_argument_holder(holder: &str, value: &Value) -> Result<i64, Error> {
     }
 }
 
-fn epoch_argument(value: &Value) -> i128 {
-    match value {
-        Value::Int(number) => *number,
-        _ => i128::MAX,
-    }
-}
-
 fn stdin_read_error(err: std::io::Error) -> Error {
     Error::Failure(format!("standard input cannot be read, {err}"))
 }
@@ -1650,7 +1643,7 @@ fn dispatch(argv: &[OsString]) -> Result<ExitCode, Error> {
             let item = item.unwrap();
             let holder = option_text(&args, "--holder").unwrap();
             let token = resolve_token(&args)?;
-            let epoch = epoch_argument(option_int(&args, "--epoch").unwrap());
+            let epoch = option_int(&args, "--epoch").unwrap();
             let ttl = ttl_argument(&item, holder, option_int(&args, "--ttl").unwrap())?;
             let now = Instant::now_utc()?;
             let expires = registry.renew(&item, holder, &token, epoch, ttl, &now)?;
@@ -1660,7 +1653,10 @@ fn dispatch(argv: &[OsString]) -> Result<ExitCode, Error> {
                 escape_json_string(&item, &mut out);
                 out.push_str(", \"holder\": ");
                 escape_json_string(holder, &mut out);
-                out.push_str(&format!(", \"epoch\": {epoch}, \"expires_at\": "));
+                out.push_str(&format!(
+                    ", \"epoch\": {}, \"expires_at\": ",
+                    dibs::py_repr_value(epoch)
+                ));
                 escape_json_string(&expires_str, &mut out);
                 out.push('}');
                 out_line(format_args!("{out}"));
@@ -1672,13 +1668,16 @@ fn dispatch(argv: &[OsString]) -> Result<ExitCode, Error> {
             let item = item.unwrap();
             let holder = option_text(&args, "--holder").unwrap();
             let token = resolve_token(&args)?;
-            let epoch = epoch_argument(option_int(&args, "--epoch").unwrap());
+            let epoch = option_int(&args, "--epoch").unwrap();
             let now = Instant::now_utc()?;
             registry.release(&item, holder, &token, epoch, &now)?;
             if json_mode {
                 let mut out = String::from("{\"item\": ");
                 escape_json_string(&item, &mut out);
-                out.push_str(&format!(", \"status\": \"open\", \"epoch\": {epoch}}}"));
+                out.push_str(&format!(
+                    ", \"status\": \"open\", \"epoch\": {}}}",
+                    dibs::py_repr_value(epoch)
+                ));
                 out_line(format_args!("{out}"));
             } else {
                 out_line(format_args!("released {item}"));
@@ -1688,14 +1687,15 @@ fn dispatch(argv: &[OsString]) -> Result<ExitCode, Error> {
             let item = item.unwrap();
             let holder = option_text(&args, "--holder").unwrap();
             let token = resolve_token(&args)?;
-            let epoch = epoch_argument(option_int(&args, "--epoch").unwrap());
+            let epoch = option_int(&args, "--epoch").unwrap();
             let now = Instant::now_utc()?;
             registry.complete(&item, holder, &token, epoch, &now)?;
             if json_mode {
                 let mut out = String::from("{\"item\": ");
                 escape_json_string(&item, &mut out);
                 out.push_str(&format!(
-                    ", \"status\": \"completed\", \"epoch\": {epoch}}}"
+                    ", \"status\": \"completed\", \"epoch\": {}}}",
+                    dibs::py_repr_value(epoch)
                 ));
                 out_line(format_args!("{out}"));
             } else {

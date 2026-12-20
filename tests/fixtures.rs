@@ -14,7 +14,7 @@
 
 use std::path::PathBuf;
 
-use dibs::{Error, Instant, Registry};
+use dibs::{Error, Instant, Registry, Value};
 
 mod common;
 use common::{at, expect_error, sha256_hex, t0};
@@ -514,11 +514,11 @@ fn fixture_claim_renews_and_completes_under_rust() {
     let (_, registry) = staged_fixture("continue-claimed", "claimed.json");
     let token = "J-55nqLzVcGYFXUo0PG0Y-jSixW_9ub2u_FI3GTSNhw";
     let expires = registry
-        .renew("task-alpha", "agent-a", token, 1, 60, &at(30))
+        .renew("task-alpha", "agent-a", token, &Value::Int(1), 60, &at(30))
         .unwrap();
     assert_eq!(dibs::format_instant(&expires), "2031-05-04T12:11:10+00:00");
     registry
-        .complete("task-alpha", "agent-a", token, 1, &at(40))
+        .complete("task-alpha", "agent-a", token, &Value::Int(1), &at(40))
         .unwrap();
     assert_eq!(board_shape(&registry, &at(50)), vec![]);
     let kinds: Vec<String> = history_shape(&registry)
@@ -533,7 +533,7 @@ fn fixture_renewed_claim_completes_under_rust() {
     let (_, registry) = staged_fixture("continue-renewed", "renewed.json");
     let token = "gZrIqNVGgaTWd0eRH702NHHBNEKssae7a23IaAp0T8o";
     registry
-        .complete("task-alpha", "agent-a", token, 1, &at(30))
+        .complete("task-alpha", "agent-a", token, &Value::Int(1), &at(30))
         .unwrap();
     assert_eq!(board_shape(&registry, &at(40)), vec![]);
 }
@@ -544,18 +544,18 @@ fn fixture_takeover_fences_the_first_holder_under_rust() {
     let first = "eIE6nDz4GwTmg1Xfbi_MClZ53yGokB0d5tJ58defsSA";
     let standing = "g8lm6gLOTd3ggd2Zon0D0hpNApNe9H6c3mfcEC9NWOY";
     for attempt in [
-        registry.renew("task-alpha", "agent-a", first, 1, 30, &at(130)),
+        registry.renew("task-alpha", "agent-a", first, &Value::Int(1), 30, &at(130)),
         registry
-            .release("task-alpha", "agent-a", first, 1, &at(130))
+            .release("task-alpha", "agent-a", first, &Value::Int(1), &at(130))
             .map(|_| t0()),
         registry
-            .complete("task-alpha", "agent-a", first, 1, &at(130))
+            .complete("task-alpha", "agent-a", first, &Value::Int(1), &at(130))
             .map(|_| t0()),
     ] {
         assert!(matches!(attempt, Err(Error::Refusal(_))), "{attempt:?}");
     }
     registry
-        .complete("task-alpha", "agent-b", standing, 2, &at(140))
+        .complete("task-alpha", "agent-b", standing, &Value::Int(2), &at(140))
         .unwrap();
     assert_eq!(board_shape(&registry, &at(150)), vec![]);
 }
@@ -733,7 +733,7 @@ fn claim_below_the_unsigned_top_assigns_the_top_and_then_fences() {
             "task-one",
             "agent-a",
             &granted.token,
-            18446744073709551615i128,
+            &Value::Int(18446744073709551615i128),
             &at(1),
         )
         .unwrap();
@@ -753,8 +753,14 @@ fn renewal_past_the_utc_edge_is_refused_and_changes_nothing() {
     let text = claimed_document("9999-12-31T22:30:00-01:00");
     let (dir, registry) = staged_document("utc-edge-renewal", &text);
     let now = Instant::from_civil(9999, 12, 31, 21, 0, 0, 0, Some(-3_600_000_000)).unwrap();
-    let error =
-        expect_error(registry.renew("task-one", "agent-a", "standing-token", 1, 3600, &now));
+    let error = expect_error(registry.renew(
+        "task-one",
+        "agent-a",
+        "standing-token",
+        &Value::Int(1),
+        3600,
+        &now,
+    ));
     assert!(matches!(error, Error::InvalidTtl(_)), "{error:?}");
     assert_eq!(
         std::fs::read(dir.join("registry.json")).unwrap(),
@@ -794,7 +800,14 @@ fn renewal_straddling_the_year_line_inside_utc_still_stands() {
     let (_, registry) = staged_document("utc-edge-control", &text);
     let now = Instant::from_civil(9999, 12, 31, 20, 0, 0, 0, Some(0)).unwrap();
     let expires = registry
-        .renew("task-one", "agent-a", "standing-token", 1, 3600, &now)
+        .renew(
+            "task-one",
+            "agent-a",
+            "standing-token",
+            &Value::Int(1),
+            3600,
+            &now,
+        )
         .unwrap();
     assert_eq!(dibs::format_instant(&expires), "9999-12-31T22:30:00+00:00");
     let rows = registry.board(&now).unwrap();

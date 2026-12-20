@@ -15,7 +15,7 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant as WallInstant, SystemTime, UNIX_EPOCH};
 
-use dibs::{Error, Event, Instant, OfferSpec, Registry};
+use dibs::{Error, Event, Instant, OfferSpec, Registry, Value};
 
 const TASK_COUNT: usize = 10_000;
 const PIPELINE_LEN: usize = 4;
@@ -323,7 +323,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     &granted.item,
                     &holder,
                     &granted.token,
-                    granted.epoch,
+                    &Value::Int(granted.epoch),
                     300,
                     &now.plus_seconds(1),
                 )?;
@@ -337,7 +337,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     &granted.item,
                     &holder,
                     &granted.token,
-                    granted.epoch,
+                    &Value::Int(granted.epoch),
                     &now.plus_seconds(2),
                 )?;
                 let d_dt = d0.elapsed();
@@ -415,7 +415,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             &old_grant.item,
             &old_grant.holder,
             &old_grant.token,
-            old_grant.epoch,
+            &Value::Int(old_grant.epoch),
             &t_takeover,
         );
         stale_refusal_samples.push(f0.elapsed());
@@ -432,7 +432,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             &taken.item,
             &new_holder,
             &taken.token,
-            taken.epoch,
+            &Value::Int(taken.epoch),
             &t_takeover.plus_seconds(1),
         )?;
         takeover_complete_samples.push(c0.elapsed());
@@ -508,7 +508,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             &granted.item,
             "post-worker-0",
             &granted.token,
-            granted.epoch,
+            &Value::Int(granted.epoch),
             &now.plus_seconds(1),
         )?;
         post_complete_samples.push(d0.elapsed());

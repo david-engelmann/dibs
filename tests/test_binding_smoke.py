@@ -149,8 +149,15 @@ def test_refusals_raise_with_the_library_messages(tmp_path):
     with pytest.raises(dibs.RefusalError) as oversized_epoch:
         dibs.release(registry, "task-one", "alice", token, 2**200, T0)
     assert str(oversized_epoch.value) == (
-        "the epoch 170141183460469231731687303715884105727 presented for "
-        "item 'task-one' does not match the standing epoch 1"
+        "the epoch 1606938044258990275541962092341162602522202993782792835301376 "
+        "presented for item 'task-one' does not match the standing epoch 1"
+    )
+
+    with pytest.raises(dibs.RefusalError) as negative_oversized_epoch:
+        dibs.release(registry, "task-one", "alice", token, -(2**200), T0)
+    assert str(negative_oversized_epoch.value) == (
+        "the epoch -1606938044258990275541962092341162602522202993782792835301376 "
+        "presented for item 'task-one' does not match the standing epoch 1"
     )
 
     with pytest.raises(dibs.InvalidTtlError) as capped_ttl:

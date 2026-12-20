@@ -110,7 +110,13 @@ fn offer_claim_release_round_trip() {
     );
     assert_eq!(rows[0].epoch, 1);
     registry
-        .release("task-one", "agent-a", &granted.token, 1, &at(3))
+        .release(
+            "task-one",
+            "agent-a",
+            &granted.token,
+            &Value::Int(1),
+            &at(3),
+        )
         .unwrap();
     let rows = registry.board(&at(4)).unwrap();
     assert_eq!(rows[0].status, "open");
@@ -128,14 +134,33 @@ fn full_life_history_is_gapless_and_typed() {
         .unwrap();
     let granted = registry.claim("task-one", "agent-a", 60, &at(1)).unwrap();
     registry
-        .renew("task-one", "agent-a", &granted.token, 1, 60, &at(30))
+        .renew(
+            "task-one",
+            "agent-a",
+            &granted.token,
+            &Value::Int(1),
+            60,
+            &at(30),
+        )
         .unwrap();
     registry
-        .release("task-one", "agent-a", &granted.token, 1, &at(40))
+        .release(
+            "task-one",
+            "agent-a",
+            &granted.token,
+            &Value::Int(1),
+            &at(40),
+        )
         .unwrap();
     let second = registry.claim("task-one", "agent-b", 60, &at(50)).unwrap();
     registry
-        .complete("task-one", "agent-b", &second.token, 2, &at(55))
+        .complete(
+            "task-one",
+            "agent-b",
+            &second.token,
+            &Value::Int(2),
+            &at(55),
+        )
         .unwrap();
     let events = registry.history(None).unwrap();
     let seqs: Vec<i128> = events.iter().map(|event| event.seq).collect();
@@ -199,7 +224,14 @@ fn renew_at_the_expiry_instant_is_refused() {
         .unwrap();
     let granted = registry.claim("task-one", "agent-a", 60, &at(0)).unwrap();
     let renewed = registry
-        .renew("task-one", "agent-a", &granted.token, 1, 30, &at(59))
+        .renew(
+            "task-one",
+            "agent-a",
+            &granted.token,
+            &Value::Int(1),
+            30,
+            &at(59),
+        )
         .unwrap();
     assert_eq!(renewed, at(90));
     let second_registry = Registry::new(dir.join("second.json"));
@@ -213,7 +245,7 @@ fn renew_at_the_expiry_instant_is_refused() {
         "task-two",
         "agent-a",
         &granted_two.token,
-        1,
+        &Value::Int(1),
         30,
         &at(60),
     ));
@@ -228,7 +260,14 @@ fn renew_extends_from_the_current_expiry_not_from_now() {
         .unwrap();
     let granted = registry.claim("task-one", "agent-a", 100, &at(0)).unwrap();
     let expires = registry
-        .renew("task-one", "agent-a", &granted.token, 1, 25, &at(90))
+        .renew(
+            "task-one",
+            "agent-a",
+            &granted.token,
+            &Value::Int(1),
+            25,
+            &at(90),
+        )
         .unwrap();
     assert_eq!(expires, at(125));
 }
@@ -249,7 +288,14 @@ fn lease_operations_touch_only_the_named_item() {
     // standing expiry and leaves the first item's standing
     // lease exactly as it stood.
     let renewed = registry
-        .renew("task-two", "agent-b", &second.token, 1, 30, &at(10))
+        .renew(
+            "task-two",
+            "agent-b",
+            &second.token,
+            &Value::Int(1),
+            30,
+            &at(10),
+        )
         .unwrap();
     assert_eq!(renewed, at(90));
     let rows = registry.board(&at(11)).unwrap();
@@ -264,7 +310,7 @@ fn lease_operations_touch_only_the_named_item() {
     // Releasing the first item opens it and leaves the second
     // item claimed under its renewed lease.
     registry
-        .release("task-one", "agent-a", &first.token, 1, &at(12))
+        .release("task-one", "agent-a", &first.token, &Value::Int(1), &at(12))
         .unwrap();
     let rows = registry.board(&at(13)).unwrap();
     assert_eq!(rows[0].status, "open");
@@ -276,7 +322,13 @@ fn lease_operations_touch_only_the_named_item() {
     // Completing the second item takes it off the board and
     // leaves the first item open at its standing epoch.
     registry
-        .complete("task-two", "agent-b", &second.token, 1, &at(14))
+        .complete(
+            "task-two",
+            "agent-b",
+            &second.token,
+            &Value::Int(1),
+            &at(14),
+        )
         .unwrap();
     let rows = registry.board(&at(15)).unwrap();
     assert_eq!(rows.len(), 1);
@@ -301,13 +353,39 @@ fn takeover_records_the_previous_holder_and_fences_the_old_lease() {
     assert_eq!(last.kind, "taken_over");
     assert_eq!(last.holder.as_deref(), Some("agent-b"));
     assert_eq!(last.previous_holder.as_deref(), Some("agent-a"));
-    assert_refusal(registry.renew("task-one", "agent-a", &first.token, 1, 30, &at(61)));
-    assert_refusal(registry.release("task-one", "agent-a", &first.token, 1, &at(61)));
-    assert_refusal(registry.complete("task-one", "agent-a", &first.token, 1, &at(61)));
-    assert_refusal(registry.renew("task-one", "agent-a", &second.token, 1, 30, &at(61)));
-    assert_refusal(registry.release("task-one", "agent-b", &second.token, 1, &at(61)));
+    assert_refusal(registry.renew(
+        "task-one",
+        "agent-a",
+        &first.token,
+        &Value::Int(1),
+        30,
+        &at(61),
+    ));
+    assert_refusal(registry.release("task-one", "agent-a", &first.token, &Value::Int(1), &at(61)));
+    assert_refusal(registry.complete("task-one", "agent-a", &first.token, &Value::Int(1), &at(61)));
+    assert_refusal(registry.renew(
+        "task-one",
+        "agent-a",
+        &second.token,
+        &Value::Int(1),
+        30,
+        &at(61),
+    ));
+    assert_refusal(registry.release(
+        "task-one",
+        "agent-b",
+        &second.token,
+        &Value::Int(1),
+        &at(61),
+    ));
     registry
-        .release("task-one", "agent-b", &second.token, 2, &at(62))
+        .release(
+            "task-one",
+            "agent-b",
+            &second.token,
+            &Value::Int(2),
+            &at(62),
+        )
         .unwrap();
 }
 
@@ -319,9 +397,28 @@ fn wrong_token_fails_even_with_the_right_holder_name() {
         .offer("task-one", "a synthetic task", &t0())
         .unwrap();
     registry.claim("task-one", "agent-a", 60, &at(0)).unwrap();
-    assert_refusal(registry.release("task-one", "agent-a", "not-the-token", 1, &at(1)));
-    assert_refusal(registry.complete("task-one", "agent-a", "not-the-token", 1, &at(1)));
-    assert_refusal(registry.renew("task-one", "agent-a", "not-the-token", 1, 30, &at(1)));
+    assert_refusal(registry.release(
+        "task-one",
+        "agent-a",
+        "not-the-token",
+        &Value::Int(1),
+        &at(1),
+    ));
+    assert_refusal(registry.complete(
+        "task-one",
+        "agent-a",
+        "not-the-token",
+        &Value::Int(1),
+        &at(1),
+    ));
+    assert_refusal(registry.renew(
+        "task-one",
+        "agent-a",
+        "not-the-token",
+        &Value::Int(1),
+        30,
+        &at(1),
+    ));
 }
 
 #[test]
@@ -332,8 +429,20 @@ fn wrong_holder_and_stale_epoch_fail() {
         .offer("task-one", "a synthetic task", &t0())
         .unwrap();
     let granted = registry.claim("task-one", "agent-a", 60, &at(0)).unwrap();
-    assert_refusal(registry.release("task-one", "agent-b", &granted.token, 1, &at(1)));
-    assert_refusal(registry.release("task-one", "agent-a", &granted.token, 7, &at(1)));
+    assert_refusal(registry.release(
+        "task-one",
+        "agent-b",
+        &granted.token,
+        &Value::Int(1),
+        &at(1),
+    ));
+    assert_refusal(registry.release(
+        "task-one",
+        "agent-a",
+        &granted.token,
+        &Value::Int(7),
+        &at(1),
+    ));
     // The Python pin also presented the epoch as the string "1",
     // a shape the typed surface cannot express, and the refusal
     // lives in the possession check the operations call, driven
@@ -364,7 +473,13 @@ fn epoch_mismatch_message_names_both_epochs_and_never_says_stale() {
         .offer("task-one", "a synthetic task", &t0())
         .unwrap();
     let granted = registry.claim("task-one", "agent-a", 60, &at(0)).unwrap();
-    let error = expect_error(registry.release("task-one", "agent-a", &granted.token, 7, &at(1)));
+    let error = expect_error(registry.release(
+        "task-one",
+        "agent-a",
+        &granted.token,
+        &Value::Int(7),
+        &at(1),
+    ));
     let message = error.message();
     assert!(matches!(error, Error::Refusal(_)), "{error:?}");
     assert!(
@@ -511,12 +626,37 @@ fn completion_is_terminal_and_the_id_cannot_be_reused() {
         .unwrap();
     let granted = registry.claim("task-one", "agent-a", 60, &at(0)).unwrap();
     registry
-        .complete("task-one", "agent-a", &granted.token, 1, &at(1))
+        .complete(
+            "task-one",
+            "agent-a",
+            &granted.token,
+            &Value::Int(1),
+            &at(1),
+        )
         .unwrap();
     assert_refusal(registry.claim("task-one", "agent-b", 60, &at(2)));
-    assert_refusal(registry.renew("task-one", "agent-a", &granted.token, 1, 30, &at(2)));
-    assert_refusal(registry.release("task-one", "agent-a", &granted.token, 1, &at(2)));
-    assert_refusal(registry.complete("task-one", "agent-a", &granted.token, 1, &at(2)));
+    assert_refusal(registry.renew(
+        "task-one",
+        "agent-a",
+        &granted.token,
+        &Value::Int(1),
+        30,
+        &at(2),
+    ));
+    assert_refusal(registry.release(
+        "task-one",
+        "agent-a",
+        &granted.token,
+        &Value::Int(1),
+        &at(2),
+    ));
+    assert_refusal(registry.complete(
+        "task-one",
+        "agent-a",
+        &granted.token,
+        &Value::Int(1),
+        &at(2),
+    ));
     assert_refusal(registry.offer("task-one", "a second life", &at(2)));
     let kinds: Vec<String> = registry
         .history(Some("task-one"))
@@ -535,19 +675,19 @@ fn open_item_refuses_lease_operations_and_unknown_item_is_not_found() {
     registry
         .offer("task-one", "a synthetic task", &t0())
         .unwrap();
-    assert_refusal(registry.renew("task-one", "agent-a", "tok", 0, 30, &at(1)));
-    assert_refusal(registry.release("task-one", "agent-a", "tok", 0, &at(1)));
-    assert_refusal(registry.complete("task-one", "agent-a", "tok", 0, &at(1)));
+    assert_refusal(registry.renew("task-one", "agent-a", "tok", &Value::Int(0), 30, &at(1)));
+    assert_refusal(registry.release("task-one", "agent-a", "tok", &Value::Int(0), &at(1)));
+    assert_refusal(registry.complete("task-one", "agent-a", "tok", &Value::Int(0), &at(1)));
     assert_not_found_message(
         registry.claim("task-ghost", "agent-a", 60, &at(1)),
         "item 'task-ghost' does not stand in the backlog",
     );
     assert_not_found_message(
-        registry.renew("task-ghost", "agent-a", "tok", 1, 30, &at(1)),
+        registry.renew("task-ghost", "agent-a", "tok", &Value::Int(1), 30, &at(1)),
         "item 'task-ghost' does not stand in the backlog",
     );
-    assert_not_found(registry.release("task-ghost", "agent-a", "tok", 1, &at(1)));
-    assert_not_found(registry.complete("task-ghost", "agent-a", "tok", 1, &at(1)));
+    assert_not_found(registry.release("task-ghost", "agent-a", "tok", &Value::Int(1), &at(1)));
+    assert_not_found(registry.complete("task-ghost", "agent-a", "tok", &Value::Int(1), &at(1)));
     assert_not_found_message(
         registry.history(Some("task-ghost")),
         "item 'task-ghost' does not stand in the backlog",
@@ -583,12 +723,12 @@ fn a_second_claim_after_release_carries_a_fresh_token_and_epoch() {
         .unwrap();
     let first = registry.claim("task-one", "agent-a", 60, &at(0)).unwrap();
     registry
-        .release("task-one", "agent-a", &first.token, 1, &at(1))
+        .release("task-one", "agent-a", &first.token, &Value::Int(1), &at(1))
         .unwrap();
     let second = registry.claim("task-one", "agent-a", 60, &at(2)).unwrap();
     assert_eq!(second.epoch, 2);
     assert_ne!(second.token, first.token);
-    assert_refusal(registry.release("task-one", "agent-a", &first.token, 2, &at(3)));
+    assert_refusal(registry.release("task-one", "agent-a", &first.token, &Value::Int(2), &at(3)));
 }
 
 macro_rules! bad_item_name {
@@ -642,7 +782,7 @@ macro_rules! bad_holder_name {
                 .offer("task-one", "a synthetic task", &t0())
                 .unwrap();
             assert_invalid_name(registry.claim("task-one", &bad, 60, &t0()));
-            assert_invalid_name(registry.renew("task-one", &bad, "tok", 1, 30, &t0()));
+            assert_invalid_name(registry.renew("task-one", &bad, "tok", &Value::Int(1), 30, &t0()));
         }
     };
 }
@@ -800,7 +940,7 @@ macro_rules! bad_ttl_typed {
                 "task-one",
                 "agent-a",
                 &granted.token,
-                1,
+                &Value::Int(1),
                 $value,
                 &at(1),
             ));
@@ -849,7 +989,7 @@ fn ttl_ceiling_is_the_contract_number_and_is_enforced() {
         "task-one",
         "agent-a",
         &granted.token,
-        1,
+        &Value::Int(1),
         dibs::TTL_MAX + 1,
         &at(1),
     ));
@@ -916,7 +1056,7 @@ macro_rules! huge_ttl {
                 "task-one",
                 "agent-a",
                 &granted.token,
-                1,
+                &Value::Int(1),
                 $value,
                 &at(1),
             ));
@@ -941,7 +1081,14 @@ fn repeated_renewals_end_in_a_typed_error_at_the_representable_edge() {
         .unwrap();
     let mut renewals = 0;
     loop {
-        match registry.renew("task-one", "agent-a", &granted.token, 1, 8_640_000, &start) {
+        match registry.renew(
+            "task-one",
+            "agent-a",
+            &granted.token,
+            &Value::Int(1),
+            8_640_000,
+            &start,
+        ) {
             Ok(_) => {
                 renewals += 1;
                 assert!(renewals < 10);
@@ -954,7 +1101,14 @@ fn repeated_renewals_end_in_a_typed_error_at_the_representable_edge() {
     }
     assert_eq!(renewals, 2);
     let before = std::fs::read(&path).unwrap();
-    assert_invalid_ttl(registry.renew("task-one", "agent-a", &granted.token, 1, 8_640_000, &start));
+    assert_invalid_ttl(registry.renew(
+        "task-one",
+        "agent-a",
+        &granted.token,
+        &Value::Int(1),
+        8_640_000,
+        &start,
+    ));
     assert_eq!(std::fs::read(&path).unwrap(), before);
     let kinds: Vec<String> = registry
         .history(Some("task-one"))
@@ -1556,24 +1710,38 @@ fn rich_valid_dir(base: &Path, name: &str) -> PathBuf {
         .unwrap();
     let first = registry.claim("task-one", "agent-a", 60, &at(1)).unwrap();
     registry
-        .renew("task-one", "agent-a", &first.token, 1, 60, &at(2))
+        .renew(
+            "task-one",
+            "agent-a",
+            &first.token,
+            &Value::Int(1),
+            60,
+            &at(2),
+        )
         .unwrap();
     registry
-        .release("task-one", "agent-a", &first.token, 1, &at(3))
+        .release("task-one", "agent-a", &first.token, &Value::Int(1), &at(3))
         .unwrap();
     registry.claim("task-one", "agent-b", 60, &at(4)).unwrap();
     // The second lease runs out at second 64, so the claim at
     // second 200 takes the item over.
     let third = registry.claim("task-one", "agent-c", 60, &at(200)).unwrap();
     registry
-        .renew("task-one", "agent-c", &third.token, 3, 60, &at(201))
+        .renew(
+            "task-one",
+            "agent-c",
+            &third.token,
+            &Value::Int(3),
+            60,
+            &at(201),
+        )
         .unwrap();
     registry
         .offer("task-two", "another synthetic task", &t0())
         .unwrap();
     let done = registry.claim("task-two", "agent-a", 60, &at(1)).unwrap();
     registry
-        .complete("task-two", "agent-a", &done.token, 1, &at(2))
+        .complete("task-two", "agent-a", &done.token, &Value::Int(1), &at(2))
         .unwrap();
     directory
 }
@@ -1868,10 +2036,23 @@ fn cross_validation_accepts_a_history_that_opens_mid_life() {
     assert_eq!(rows[0].status, "claimed");
     assert_eq!(rows[0].epoch, 1);
     registry
-        .renew("task-one", "agent-a", "mid-life-token", 1, 60, &at(1))
+        .renew(
+            "task-one",
+            "agent-a",
+            "mid-life-token",
+            &Value::Int(1),
+            60,
+            &at(1),
+        )
         .unwrap();
     registry
-        .release("task-one", "agent-a", "mid-life-token", 1, &at(2))
+        .release(
+            "task-one",
+            "agent-a",
+            "mid-life-token",
+            &Value::Int(1),
+            &at(2),
+        )
         .unwrap();
     let rows = registry.board(&at(3)).unwrap();
     assert_eq!(rows[0].status, "open");
@@ -1937,7 +2118,14 @@ fn cross_validation_accepts_a_history_that_opens_mid_life() {
     assert_eq!(rows[0].status, "claimed");
     assert_eq!(rows[0].epoch, 2);
     registry
-        .renew("task-three", "agent-b", "takeover-token", 2, 60, &at(1))
+        .renew(
+            "task-three",
+            "agent-b",
+            "takeover-token",
+            &Value::Int(2),
+            60,
+            &at(1),
+        )
         .unwrap();
     let rows = registry.board(&at(2)).unwrap();
     assert_eq!(rows[0].status, "claimed");
@@ -1955,10 +2143,17 @@ fn cross_validation_reads_back_every_written_step() {
     let first = registry.claim("task-one", "agent-a", 60, &at(1)).unwrap();
     assert_eq!(registry.board(&at(2)).unwrap()[0].status, "claimed");
     registry
-        .renew("task-one", "agent-a", &first.token, 1, 60, &at(2))
+        .renew(
+            "task-one",
+            "agent-a",
+            &first.token,
+            &Value::Int(1),
+            60,
+            &at(2),
+        )
         .unwrap();
     registry
-        .release("task-one", "agent-a", &first.token, 1, &at(3))
+        .release("task-one", "agent-a", &first.token, &Value::Int(1), &at(3))
         .unwrap();
     assert_eq!(registry.board(&at(4)).unwrap()[0].status, "open");
     let second = registry.claim("task-one", "agent-b", 60, &at(5)).unwrap();
@@ -1968,7 +2163,13 @@ fn cross_validation_reads_back_every_written_step() {
     let third = registry.claim("task-one", "agent-c", 60, &at(200)).unwrap();
     assert_eq!(third.epoch, 3);
     registry
-        .complete("task-one", "agent-c", &third.token, 3, &at(201))
+        .complete(
+            "task-one",
+            "agent-c",
+            &third.token,
+            &Value::Int(3),
+            &at(201),
+        )
         .unwrap();
     let events = registry.history(None).unwrap();
     assert_eq!(events.len(), 7);
@@ -1989,7 +2190,13 @@ fn registry_survives_a_reopen_between_operations() {
         Some("agent-a")
     );
     second
-        .release("task-one", "agent-a", &granted.token, 1, &at(2))
+        .release(
+            "task-one",
+            "agent-a",
+            &granted.token,
+            &Value::Int(1),
+            &at(2),
+        )
         .unwrap();
     assert_eq!(first.board(&at(3)).unwrap()[0].status, "open");
 }
@@ -2095,7 +2302,7 @@ fn race_on_one_item_produces_exactly_one_winner() {
             "task-shared",
             &format!("agent-{winner}"),
             &token,
-            1,
+            &Value::Int(1),
             &at(20),
         )
         .unwrap();
@@ -2690,6 +2897,93 @@ fn cli_token_value_ending_in_a_dot_is_an_option() {
         0,
     );
     assert_eq!(released.stdout, "released task-one\n");
+}
+
+#[test]
+fn cli_past_width_epoch_refusal_names_the_presented_epoch() {
+    // The epoch refusal names the count the caller presented.
+    // On the code before the fix both adapters resolved a past
+    // width presentation to the width's maximum before the
+    // call, so the refusal named that count instead, and in
+    // the negative case a count of the opposite sign to the
+    // one typed. The pin drives release against a standing
+    // lease under the right holder with a 39 digit epoch and
+    // with a negative epoch past the width, and asserts the
+    // refusal names the typed digits whole in both cases.
+    let dir = temp_dir("cli-past-width-epoch");
+    let path = dir.join("registry.json");
+    let path = path.to_str().unwrap();
+    run_cli(&["--registry", path, "offer", "task-one"], 0);
+    let claimed = run_cli(
+        &[
+            "--registry",
+            path,
+            "claim",
+            "task-one",
+            "--holder",
+            "agent-a",
+            "--ttl",
+            "600",
+        ],
+        0,
+    );
+    let token = claimed
+        .stdout
+        .lines()
+        .next()
+        .unwrap()
+        .split_once(' ')
+        .unwrap()
+        .1
+        .to_string();
+    let refused = run_cli(
+        &[
+            "--registry",
+            path,
+            "release",
+            "task-one",
+            "--holder",
+            "agent-a",
+            "--token",
+            token.as_str(),
+            "--epoch",
+            "170141183460469231731687303715884105728",
+        ],
+        1,
+    );
+    assert_eq!(refused.stdout, "");
+    assert!(
+        refused.stderr.contains(
+            "error: the epoch 170141183460469231731687303715884105728 presented for item \
+             'task-one' does not match the standing epoch 1"
+        ),
+        "{}",
+        refused.stderr
+    );
+    let refused_negative = run_cli(
+        &[
+            "--registry",
+            path,
+            "release",
+            "task-one",
+            "--holder",
+            "agent-a",
+            "--token",
+            token.as_str(),
+            "--epoch",
+            "-170141183460469231731687303715884105728",
+        ],
+        1,
+    );
+    assert_eq!(refused_negative.stdout, "");
+    assert!(
+        refused_negative.stderr.contains(
+            "error: the epoch -170141183460469231731687303715884105728 presented for item \
+             'task-one' does not match the standing epoch 1"
+        ),
+        "{}",
+        refused_negative.stderr
+    );
 }
 
 #[test]
@@ -4255,9 +4549,9 @@ fn invalid_registry_paths_refuse_at_exit_2_without_touching_disk() {
             expect_error(registry.offer_many(&[OfferSpec::new("task-one", "")], &t0())),
             expect_error(registry.claim("task-one", "agent-a", 60, &t0())),
             expect_error(registry.claim_next("agent-a", 60, &t0())),
-            expect_error(registry.renew("task-one", "agent-a", "tok", 1, 60, &t0())),
-            expect_error(registry.release("task-one", "agent-a", "tok", 1, &t0())),
-            expect_error(registry.complete("task-one", "agent-a", "tok", 1, &t0())),
+            expect_error(registry.renew("task-one", "agent-a", "tok", &Value::Int(1), 60, &t0())),
+            expect_error(registry.release("task-one", "agent-a", "tok", &Value::Int(1), &t0())),
+            expect_error(registry.complete("task-one", "agent-a", "tok", &Value::Int(1), &t0())),
             expect_error(registry.reset("task-one", &t0())),
             expect_error(registry.compact(1, &archive_candidate, &t0())),
         ] {
@@ -4860,7 +5154,7 @@ fn claim_next_selects_first_claimable_takes_over_expired_and_refuses_empty() {
     assert_eq!(second.item, "task-b");
     assert_eq!(second.epoch, 1);
     registry
-        .complete("task-b", "agent-b", &second.token, 1, &at(2))
+        .complete("task-b", "agent-b", &second.token, &Value::Int(1), &at(2))
         .unwrap();
 
     // At t+10, task-a is live-claimed and task-b is completed, so claim_next
@@ -5274,7 +5568,7 @@ fn show_evaluates_lazy_expiry_takeovers_and_never_creates_lock_file() {
             "task-one",
             "agent-b",
             &second.token,
-            2,
+            &Value::Int(2),
             &exp1_inst.plus_seconds(2),
         )
         .unwrap();

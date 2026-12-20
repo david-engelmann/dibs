@@ -298,7 +298,7 @@ What does not. The command line reads the UTC wall clock on every call and takes
 
 What is not built. Expiry is evaluated strictly on access, with no daemons, timers, notifications, or watchers. One registry lives in one file on one shared filesystem, with no network service and no cross-file federation. A lost live token has no recovery path before its lease expires.
 
-The registry formats, `dibs-registry/1` and `dibs-registry/2`, are protocol surfaces that other programs pin, so their document shapes and error texts are load-bearing beyond this repo. The Rust workspace suite carries 226 tests across 205 root `dibs-ai` tests and 21 `codepoint_scan` tests, running 225 on Unix (204 root and 21 scanner) and 211 on Windows (195 root and 16 scanner), and the Python binding smoke test carries 12, and all suites alongside `mypy --strict` and `pyright` pass on the current head.
+The registry formats, `dibs-registry/1` and `dibs-registry/2`, are protocol surfaces that other programs pin, so their document shapes and error texts are load-bearing beyond this repo. The Rust workspace suite carries 227 tests across 206 root `dibs-ai` tests and 21 `codepoint_scan` tests, running 226 on Unix (205 root and 21 scanner) and 212 on Windows (196 root and 16 scanner), and the Python binding smoke test carries 12, and all suites alongside `mypy --strict` and `pyright` pass on the current head.
 
 Closed perfection rounds are 100 of 100. The program began as a seed commit whose state is independently verifiable against c1533bbc5fcfb803c1511d677d36c3c3925f075d.
 
