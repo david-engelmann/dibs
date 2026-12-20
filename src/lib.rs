@@ -163,6 +163,14 @@ fn corrupt(message: String) -> Error {
     Error::Corrupt(format!("the registry is corrupt, {message}"))
 }
 
+/// Answer the failure for a registry file the operating
+/// system will not yield, the one sentence the read arm of
+/// read_document and the metadata arms of the absence
+/// establishment state for that case.
+fn registry_unreadable_error(err: &std::io::Error) -> Error {
+    Error::Failure(format!("the registry file cannot be read, {err}"))
+}
+
 /// A value at the untyped boundary of the protocol. The strict
 /// registry reader produces these, and the value level validators
 /// consume them, so a wrong shape is refused by the same code at
@@ -4057,9 +4065,7 @@ impl Registry {
                 return Ok(empty_registry_doc())
             }
             Err(err) => {
-                return Err(Error::Failure(format!(
-                    "the registry file cannot be read, {err}"
-                )))
+                return Err(registry_unreadable_error(&err));
             }
         };
         let text = decode_document_bytes(raw)
@@ -4148,23 +4154,17 @@ impl Registry {
                     match std::fs::metadata(ancestor) {
                         Ok(meta) if meta.is_dir() => break,
                         Ok(_) => {
-                            return Err(Error::Failure(format!(
-                                "the registry file cannot be read, {err}"
-                            )));
+                            return Err(registry_unreadable_error(&err));
                         }
                         Err(anc_err) if anc_err.kind() == std::io::ErrorKind::NotFound => continue,
                         Err(anc_err) => {
-                            return Err(Error::Failure(format!(
-                                "the registry file cannot be read, {anc_err}"
-                            )));
+                            return Err(registry_unreadable_error(&anc_err));
                         }
                     }
                 }
                 Ok(true)
             }
-            Err(err) => Err(Error::Failure(format!(
-                "the registry file cannot be read, {err}"
-            ))),
+            Err(err) => Err(registry_unreadable_error(&err)),
         }
     }
 
