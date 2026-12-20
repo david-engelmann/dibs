@@ -508,8 +508,13 @@ fn ci_carries_the_fleet_credential_hygiene() {
     assert!(ci_hygiene_holds(&elevated).is_err());
     let write_all = text.replace("permissions:\n  contents: read", "permissions: write-all");
     assert!(ci_hygiene_holds(&write_all).is_err());
-    let disabled_cross = text.replace("  cross-platform:\n", "  cross-platform:\n    if: false\n");
-    assert!(ci_hygiene_holds(&disabled_cross).is_err());
+    for flag in ["false", "\"false\"", "'false'", "False"] {
+        let disabled_cross = text.replace(
+            "  cross-platform:\n",
+            &format!("  cross-platform:\n    if: {flag}\n"),
+        );
+        assert!(ci_hygiene_holds(&disabled_cross).is_err());
+    }
 
     assert!(!text.contains("rust-toolchain@master"));
     let toolchain_lines: Vec<&str> = text
