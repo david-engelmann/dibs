@@ -2066,6 +2066,26 @@ fn compact_crash_idempotence_incremental_archival_and_alias_refusals() {
         assert_eq!(std::fs::read(&path).unwrap(), reg_at_7, "case {label}");
     }
 
+    // Missing archive refusal (DB-P151): with a compaction standing through
+    // seq 4 and the archive file removed, driving compact to a later
+    // through_seq answers the missing events refusal whole, the registry
+    // bytes standing untouched and the archive still absent. No other arm
+    // can answer a deleted archive, since the verification cannot proceed
+    // without the standing prefix.
+    std::fs::write(&path, &reg_at_4).unwrap();
+    std::fs::remove_file(&archive).unwrap();
+    let missing_archive_err = expect_error(reg.compact(7, &archive, &at(48)));
+    assert!(matches!(missing_archive_err, Error::Refusal(_)));
+    assert_eq!(missing_archive_err.exit_code(), 1);
+    assert_eq!(
+        missing_archive_err.message(),
+        "the archive file is missing events 1 through 4 from the standing compaction"
+    );
+    assert_eq!(std::fs::read(&path).unwrap(), reg_at_4);
+    assert!(!archive.exists());
+    std::fs::write(&path, &reg_at_7).unwrap();
+    std::fs::write(&archive, &ref_bytes).unwrap();
+
     // Exclusive `<archive>.lock` contention pin: holding an exclusive lock on `events.jsonl.lock`
     // blocks `compact` until the lock is released!
     std::fs::write(&archive, &ref_bytes).unwrap();
