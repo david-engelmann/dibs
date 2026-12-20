@@ -710,6 +710,61 @@ fn invalid_name_message_escapes_private_use_characters() {
     );
 }
 
+#[test]
+fn invalid_name_message_escapes_an_unassigned_character() {
+    // Python counts the unassigned codepoints of Unicode 15.0.0
+    // as not printable, so its repr renders them as hex escapes,
+    // and the refusal message does the same. On the code before
+    // the fix the raw character stood in the message and no
+    // escape appeared.
+    let error = expect_error(validate_name(
+        &Value::Str("agent-\u{0378}".to_string()),
+        "holder",
+    ));
+    assert!(matches!(error, Error::InvalidName(_)), "{error:?}");
+    assert!(error.message().contains("\\u0378"), "{}", error.message());
+    assert!(!error.message().contains('\u{0378}'), "{}", error.message());
+}
+
+#[test]
+fn invalid_name_message_renders_a_limbu_character_raw() {
+    // Python counts U+1944 as printable, so its repr renders it
+    // raw, and the refusal message does the same. On the code
+    // before the fix the character stood in the exclusion list
+    // and the message carried its hex escape instead.
+    let error = expect_error(validate_name(
+        &Value::Str("agent-\u{1944}".to_string()),
+        "holder",
+    ));
+    assert!(matches!(error, Error::InvalidName(_)), "{error:?}");
+    assert!(error.message().contains('\u{1944}'), "{}", error.message());
+    assert!(!error.message().contains("\\u1944"), "{}", error.message());
+}
+
+#[test]
+fn invalid_name_message_escapes_an_egyptian_format_control() {
+    // Python counts the Egyptian hieroglyph format controls as
+    // not printable, so its repr renders them as hex escapes,
+    // and the refusal message does the same. On the code before
+    // the fix the raw character stood in the message and no
+    // escape appeared.
+    let error = expect_error(validate_name(
+        &Value::Str("agent-\u{13430}".to_string()),
+        "holder",
+    ));
+    assert!(matches!(error, Error::InvalidName(_)), "{error:?}");
+    assert!(
+        error.message().contains("\\U00013430"),
+        "{}",
+        error.message()
+    );
+    assert!(
+        !error.message().contains('\u{13430}'),
+        "{}",
+        error.message()
+    );
+}
+
 macro_rules! good_name {
     ($name:ident, $value:expr) => {
         #[test]
