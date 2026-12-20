@@ -283,6 +283,32 @@ fn codepoint_scan_fails_loudly_on_undecodable_input() {
 }
 
 #[test]
+fn codepoint_scan_refuses_a_file_as_its_root() {
+    // The scan error family's file root member. The family's
+    // other members stand staged, the root that does not
+    // stand, the undecodable file, the cannot read seats
+    // below the root, and the surplus argument, and a walk
+    // that treated a file root as an empty tree would print
+    // the zero counts at exit 0 and pass them all. This pin
+    // drives the scan with a regular file itself as the root
+    // and asserts the scan error at exit 2, carrying the
+    // fixed words and the file's name, and asserting nothing
+    // about the operating system text that follows, which
+    // differs by platform.
+    let dir = temp_dir("file-root");
+    let file = dir.join("note.md");
+    std::fs::write(&file, "clean").unwrap();
+    let result = scan_tree(&file);
+    assert_eq!(result.status, 2, "{}", result.stdout);
+    assert!(
+        result.stderr.contains("scan error, cannot read"),
+        "{}",
+        result.stderr
+    );
+    assert!(result.stderr.contains("note.md"), "{}", result.stderr);
+}
+
+#[test]
 fn codepoint_scan_counts_a_dash_in_a_file_with_no_suffix() {
     let dir = temp_dir("no-suffix");
     std::fs::write(dir.join("LICENSE"), "a\u{2014}b").unwrap();
