@@ -1072,6 +1072,10 @@ fn damage_wrong_types() {
         Box::new(|doc| doc["items"][0]["status"] = serde_json::json!([])),
         Box::new(|doc| doc["history"][0]["kind"] = serde_json::json!({})),
         Box::new(|doc| doc["history"][0]["seq"] = serde_json::json!("1")),
+        Box::new(|doc| doc["items"][0]["note"] = serde_json::json!(7)),
+        Box::new(|doc| doc["items"][0]["note"] = serde_json::json!("x".repeat(201))),
+        Box::new(|doc| doc["history"][0]["at"] = serde_json::json!("not an instant")),
+        Box::new(|doc| doc["history"][1]["at"] = serde_json::json!("2031-05-04T12:00:00")),
     ];
     for (index, change) in cases.iter().enumerate() {
         let (directory, text) = mutated(&base, &format!("case-{index}"), change);
@@ -1118,6 +1122,7 @@ fn damage_inconsistent_lease_shapes() {
         }),
         Box::new(|doc| doc["items"][0]["epoch"] = serde_json::json!(0)),
         Box::new(|doc| doc["items"][0]["id"] = serde_json::json!("Bad Name")),
+        Box::new(|doc| doc["items"][0]["holder"] = serde_json::json!("Bad Name")),
     ];
     for (index, change) in cases.iter().enumerate() {
         let (directory, text) = mutated(&base, &format!("case-{index}"), change);
@@ -1133,6 +1138,7 @@ fn damage_history_shapes() {
         Box::new(|doc| doc["history"][1]["kind"] = serde_json::json!("stolen")),
         Box::new(|doc| doc["history"][1]["previous_holder"] = serde_json::json!("agent-z")),
         Box::new(|doc| doc["history"][0]["holder"] = serde_json::json!("agent-a")),
+        Box::new(|doc| doc["history"][1]["item"] = serde_json::json!("Bad Name")),
         Box::new(|doc| doc["history"][0]["epoch"] = serde_json::json!(3)),
         Box::new(|doc| {
             let copy = doc["items"][0].clone();
@@ -1548,6 +1554,9 @@ fn cross_validation_damage_shapes() {
         }),
         // A takeover names a previous holder who does not stand.
         Box::new(|doc| doc["history"][5]["previous_holder"] = serde_json::json!("agent-z")),
+        // A takeover names a previous holder whose shape
+        // breaks the stored name rule.
+        Box::new(|doc| doc["history"][5]["previous_holder"] = serde_json::json!("Bad Name")),
         // A renew stands where no lease stands.
         Box::new(|doc| doc["history"][4]["kind"] = serde_json::json!("renewed")),
         // A release stands where no lease stands.
