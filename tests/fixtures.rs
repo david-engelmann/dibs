@@ -828,6 +828,66 @@ fn stored_week_date_spellings_read_at_their_boundary() {
 }
 
 #[test]
+fn stored_separator_and_week_spellings_read_at_their_instant() {
+    // The separator and week weekday spellings the Python
+    // reader accepted and the standing parser refused or read
+    // at another instant. A digit separator after a basic
+    // date, the dash standing as the separator after an
+    // extended week date where a digit follows the weekday
+    // digit, and the two basic week splits, the digit taken
+    // as the separator where the weekday split leaves no
+    // separator and time, and as the weekday where it does.
+    // Each spelling carries the family's offset suffix,
+    // because the stored reader refuses a naive instant by
+    // design, and each names its expiry, the lease live
+    // strictly before it and expired at it. On the code
+    // before the fix the first, third, and fourth documents
+    // refuse as corruption and the second reads at 12:00 in
+    // place of 15:12.
+    let spellings: [&str; 4] = [
+        "20240101512+00:00",
+        "2024-W01-1512+00:00",
+        "2024W01512+00:00",
+        "2024W015123+00:00",
+    ];
+    let boundaries: [(i64, i64, i64, i64, i64); 4] = [
+        (2024, 1, 1, 12, 0),
+        (2024, 1, 1, 15, 12),
+        (2024, 1, 1, 12, 0),
+        (2024, 1, 5, 23, 0),
+    ];
+    for (index, (spelling, (year, month, day, hour, minute))) in
+        spellings.iter().zip(boundaries.iter()).enumerate()
+    {
+        let text = claimed_document(spelling);
+        let (_, registry) = staged_document(&format!("separator-week-{index}"), &text);
+        let boundary =
+            Instant::from_civil(*year, *month, *day, *hour, *minute, 0, 0, Some(0)).unwrap();
+        let live = registry.board(&boundary.plus_seconds(-1)).unwrap();
+        assert_eq!(live[0].status, "claimed", "{spelling}");
+        assert_eq!(live[0].expires_at.as_deref(), Some(*spelling));
+        let expired = registry.board(&boundary).unwrap();
+        assert_eq!(expired[0].status, "open", "{spelling}");
+    }
+}
+
+#[test]
+fn stored_extended_week_spelling_with_an_hour_past_the_day_refuses() {
+    // After an extended week date the dash stands as the
+    // separator where a digit follows the weekday digit, so
+    // this text's time opens at hour 35, and the document
+    // refuses as corruption with its bytes untouched. On the
+    // code before the fix the weekday digit stood consumed
+    // and the text read as the Wednesday at 12:00.
+    let text = claimed_document("2024-W01-3512+00:00");
+    let (dir, registry) = staged_document("week-hour-past-day", &text);
+    let path = dir.join("registry.json");
+    let error = expect_error(registry.board(&t0()));
+    assert!(matches!(error, Error::Corrupt(_)), "{error:?}");
+    assert_eq!(std::fs::read(&path).unwrap(), text.as_bytes());
+}
+
+#[test]
 fn stored_week_dates_stop_at_the_weeks_in_their_year() {
     // The week grammar refuses a week past the weeks its year
     // carries and a weekday past 7, and holds a 53rd week in a

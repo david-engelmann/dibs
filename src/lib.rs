@@ -1687,7 +1687,15 @@ fn parse_date(cursor: &mut Cursor) -> Option<i64> {
         if cursor.peek() == Some('W') {
             cursor.take();
             let week = cursor.digits(2)?;
-            let weekday = if cursor.peek() == Some('-') {
+            // The weekday digit after the dash stands consumed
+            // only where the character after it is not a digit.
+            // Where a digit follows, the date closes on the
+            // week and the dash stands as the separator, with
+            // the digit run after it judged as the time, as the
+            // Python parser read it.
+            let weekday = if cursor.peek() == Some('-')
+                && !matches!(cursor.chars.get(cursor.pos + 2), Some(c) if c.is_ascii_digit())
+            {
                 cursor.take();
                 cursor.digits(1)?
             } else {
@@ -1704,8 +1712,36 @@ fn parse_date(cursor: &mut Cursor) -> Option<i64> {
         if cursor.peek() == Some('W') {
             cursor.take();
             let week = cursor.digits(2)?;
+            // The weekday digit stands consumed where the
+            // remainder after it is the bare end or parses as a
+            // separator and a time, the weekday split tried
+            // first, as the Python parser read it. Where it
+            // does not, the digit stands unconsumed, so the
+            // caller takes it as the separator and judges the
+            // remainder after it as the time.
             let weekday = if cursor.peek().is_some_and(|c| c.is_ascii_digit()) {
-                cursor.digits(1)?
+                let before = cursor.pos;
+                let digit = cursor.digits(1)?;
+                let remainder_parses = if cursor.at_end() {
+                    true
+                } else {
+                    match week_date_days(year, week, digit) {
+                        Some(days) => {
+                            let trial_from = cursor.pos;
+                            cursor.take();
+                            let parsed = parse_time_and_offset(cursor, days).is_some();
+                            cursor.pos = trial_from;
+                            parsed
+                        }
+                        None => false,
+                    }
+                };
+                if remainder_parses {
+                    digit
+                } else {
+                    cursor.pos = before;
+                    1
+                }
             } else {
                 1
             };
@@ -1816,8 +1852,8 @@ impl Instant {
 /// fromisoformat accepted, as probed against that runtime before
 /// the port was written. Extended and basic and week dates, any
 /// single character as the separator between the date and the
-/// time (a digit separator only after an extended date, where
-/// the Python parser took one), times with or without colons,
+/// time, a digit included after a basic date as after an
+/// extended one, times with or without colons,
 /// fractions on a dot or a comma truncated past six digits, and
 /// offsets under a Z or signed components that normalize inside
 /// a day. An Err is the unparseable case, and an Ok instant with
@@ -1840,14 +1876,10 @@ pub fn parse_instant(text: &str) -> std::result::Result<Instant, ()> {
         return Instant::from_civil_fields(days, 0, 0, 0, 0, None).ok_or(());
     }
     // One separator character stands between the date and the
-    // time. After a basic date the Python parser refused a digit
-    // separator outright, so one is refused here too. After an
-    // extended or week date any single character separates.
-    let basic = cursor.chars.get(4) != Some(&'-');
-    let separator = cursor.take().ok_or(())?;
-    if basic && separator.is_ascii_digit() {
-        return Err(());
-    }
+    // time, whatever character it is, a digit included after a
+    // basic date as after an extended one, as the Python parser
+    // took it.
+    cursor.take().ok_or(())?;
     parse_time_and_offset(&mut cursor, days).ok_or(())
 }
 
