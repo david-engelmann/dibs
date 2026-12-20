@@ -588,9 +588,9 @@ fn roadmap_and_manifest_versions_and_python_smoke_count_stay_in_sync() {
     let readme = read("README.md");
     let status = status_section(&readme);
     let expected_census = format!(
-        "The Rust workspace suite carries 216 tests across 199 root `dibs-ai` tests and \
-         {scan_tests} `codepoint_scan` tests, running 215 on Unix (198 root and 17 scanner) \
-         and 203 on Windows (189 root and 14 scanner), and the Python binding smoke test \
+        "The Rust workspace suite carries 220 tests across 203 root `dibs-ai` tests and \
+         {scan_tests} `codepoint_scan` tests, running 219 on Unix (202 root and 17 scanner) \
+         and 207 on Windows (193 root and 14 scanner), and the Python binding smoke test \
          carries {py_count},"
     );
     assert!(
