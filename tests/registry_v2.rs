@@ -2139,6 +2139,31 @@ fn compact_crash_idempotence_incremental_archival_and_alias_refusals() {
     assert_eq!(std::fs::read(&path).unwrap(), reg_at_7);
     std::fs::write(&archive, &ref_bytes).unwrap();
 
+    // Archive read failure (DB-P154): a directory standing at the archive
+    // path passes the path validation whole, since it names a file
+    // component and aliases neither the registry file nor its lock file,
+    // and the read that follows fails in a way other than NotFound. The
+    // drive asserts the failure class at exit 1 and the message opening
+    // with the archive read sentence, asserting nothing about the
+    // operating system error text that follows it, which differs by
+    // platform, and nothing about the archive lock file the drive leaves
+    // standing beside the directory.
+    let dir_archive = dir.join("archive-dir");
+    std::fs::create_dir(&dir_archive).unwrap();
+    let read_err = expect_error(reg.compact(9, &dir_archive, &at(48)));
+    assert!(matches!(read_err, Error::Failure(_)));
+    assert_eq!(read_err.exit_code(), 1);
+    assert!(
+        read_err
+            .message()
+            .starts_with("the archive file cannot be read"),
+        "read_err: {:?}",
+        read_err.message()
+    );
+    assert_eq!(std::fs::read(&path).unwrap(), reg_at_7);
+    std::fs::remove_file(dir.join("archive-dir.lock")).unwrap();
+    std::fs::remove_dir(&dir_archive).unwrap();
+
     // Exclusive `<archive>.lock` contention pin: holding an exclusive lock on `events.jsonl.lock`
     // blocks `compact` until the lock is released!
     std::fs::write(&archive, &ref_bytes).unwrap();
