@@ -2110,6 +2110,35 @@ fn compact_crash_idempotence_incremental_archival_and_alias_refusals() {
     std::fs::write(&path, &reg_at_7).unwrap();
     std::fs::write(&archive, &ref_bytes).unwrap();
 
+    // Canonical form refusals (DB-P153): an archive carrying one complete
+    // line ending in a carriage return and a line feed answers the whole
+    // archive sentence ahead of all parsing, which is what divides this
+    // arm from the per line canonical seat answering in different words.
+    let cr_bytes = format!("{}\r\n", ref_lines[0]).into_bytes();
+    std::fs::write(&archive, &cr_bytes).unwrap();
+    let cr_err = expect_error(reg.compact(9, &archive, &at(48)));
+    assert!(matches!(cr_err, Error::Refusal(_)));
+    assert_eq!(cr_err.exit_code(), 1);
+    assert_eq!(
+        cr_err.message(),
+        "the archive file is not canonical JSON Lines"
+    );
+    assert_eq!(std::fs::read(&archive).unwrap(), cr_bytes);
+    assert_eq!(std::fs::read(&path).unwrap(), reg_at_7);
+
+    // An archive whose complete lines carry a byte that is not valid
+    // UTF-8 answers the UTF-8 sentence whole, rather than any sentence
+    // of the archive line family the per line parsing speaks.
+    let non_utf8_bytes: Vec<u8> = b"{\"seq\": 1, \"kind\": \xff}\n".to_vec();
+    std::fs::write(&archive, &non_utf8_bytes).unwrap();
+    let utf8_err = expect_error(reg.compact(9, &archive, &at(48)));
+    assert!(matches!(utf8_err, Error::Refusal(_)));
+    assert_eq!(utf8_err.exit_code(), 1);
+    assert_eq!(utf8_err.message(), "the archive file is not valid UTF-8");
+    assert_eq!(std::fs::read(&archive).unwrap(), non_utf8_bytes);
+    assert_eq!(std::fs::read(&path).unwrap(), reg_at_7);
+    std::fs::write(&archive, &ref_bytes).unwrap();
+
     // Exclusive `<archive>.lock` contention pin: holding an exclusive lock on `events.jsonl.lock`
     // blocks `compact` until the lock is released!
     std::fs::write(&archive, &ref_bytes).unwrap();
