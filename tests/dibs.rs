@@ -1023,6 +1023,14 @@ fn mutated(base: &Path, name: &str, change: impl Fn(&mut serde_json::Value)) -> 
     (directory, serde_json::to_string(&document).unwrap())
 }
 
+fn damage_error(base: &Path, name: &str, change: impl Fn(&mut serde_json::Value)) -> Error {
+    let (directory, text) = mutated(base, name, change);
+    let path = directory.join("registry.json");
+    std::fs::write(&path, text).unwrap();
+    let registry = Registry::new(path);
+    expect_error(registry.board(&at(1)))
+}
+
 #[test]
 fn damage_duplicate_keys_at_any_level() {
     let base = temp_dir("damage-duplicate");
@@ -1128,6 +1136,21 @@ fn damage_inconsistent_lease_shapes() {
         let (directory, text) = mutated(&base, &format!("case-{index}"), change);
         assert_corrupt_and_unchanged(&directory, &text);
     }
+    // The item holder case above breaks the stored name
+    // rule and would also earn the closing chain
+    // disagreement refusal, so the family holding alone
+    // cannot tell which rule refused it. The case asserts
+    // the name rule's own sentence beside that holding, so
+    // the seat pins the rule itself and not only the
+    // refusal.
+    let error = damage_error(&base, "case-name-rule", |doc| {
+        doc["items"][0]["holder"] = serde_json::json!("Bad Name");
+    });
+    assert!(matches!(error, Error::Corrupt(_)), "{error:?}");
+    assert_eq!(
+        error.message(),
+        "the registry is corrupt, an item holds an invalid holder id 'Bad Name'"
+    );
 }
 
 #[test]
@@ -1149,6 +1172,20 @@ fn damage_history_shapes() {
         let (directory, text) = mutated(&base, &format!("case-{index}"), change);
         assert_corrupt_and_unchanged(&directory, &text);
     }
+    // The event item case above breaks the stored name
+    // rule and would also earn the standing item refusal,
+    // so the family holding alone cannot tell which rule
+    // refused it. The case asserts the name rule's own
+    // sentence beside that holding, so the seat pins the
+    // rule itself and not only the refusal.
+    let error = damage_error(&base, "case-name-rule", |doc| {
+        doc["history"][1]["item"] = serde_json::json!("Bad Name");
+    });
+    assert!(matches!(error, Error::Corrupt(_)), "{error:?}");
+    assert_eq!(
+        error.message(),
+        "the registry is corrupt, a history event holds an invalid item id 'Bad Name'"
+    );
 }
 
 #[test]
