@@ -222,6 +222,27 @@ fn codepoint_scan_skips_a_file_with_an_uppercase_binary_suffix() {
     assert!(result.stdout.contains("en dash U+2013 count 0"));
 }
 
+#[test]
+fn codepoint_scan_skips_every_binary_suffix() {
+    let dir = temp_dir("binary-suffixes-all");
+    for suffix in [
+        "png", "jpg", "jpeg", "gif", "ico", "webp", "pdf", "zip", "gz", "tar", "whl", "so", "dylib",
+    ] {
+        std::fs::write(dir.join(format!("note.{suffix}")), "a\u{2014}b").unwrap();
+    }
+    std::fs::write(dir.join("clean.md"), "clean").unwrap();
+    let result = scan_tree(&dir);
+    assert_eq!(result.status, 0);
+    assert!(result.stdout.contains("em dash U+2014 count 0"));
+    assert!(result.stdout.contains("en dash U+2013 count 0"));
+
+    let control = temp_dir("binary-suffixes-all-control");
+    std::fs::write(control.join("note.md"), "a\u{2014}b").unwrap();
+    let control_result = scan_tree(&control);
+    assert_eq!(control_result.status, 1);
+    assert!(control_result.stdout.contains("em dash U+2014 count 1"));
+}
+
 #[cfg(unix)]
 #[test]
 fn codepoint_scan_takes_a_non_unicode_root_without_panicking() {
