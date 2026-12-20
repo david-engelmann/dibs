@@ -3857,7 +3857,9 @@ fn render_fields(fields: &[FieldRenderer], level: usize, out: &mut String) {
     let count = fields.len();
     for (index, (key, render)) in fields.iter().enumerate() {
         write_indent(out, level + 1);
-        escape_json_string(key, out);
+        out.push('"');
+        out.push_str(key);
+        out.push('"');
         out.push_str(": ");
         render(out);
         if index + 1 < count {
