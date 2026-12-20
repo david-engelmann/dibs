@@ -3932,6 +3932,150 @@ fn cli_invalid_command_word_refuses_before_the_arguments_after_it_are_converted(
 }
 
 #[test]
+fn cli_claim_without_holder_or_ttl_names_both_missing_options() {
+    // DB-P113. A claim carrying its item alone is refused by
+    // the subcommand parser before dispatch, and the refusal
+    // names both missing options in their standing order. No
+    // pin drove a missing required option on a subcommand, so
+    // the sentence and the exit could drift unnoticed. The
+    // refusal also happens before any registry write, so the
+    // file the drive names never comes into being.
+    let dir = temp_dir("cli-claim-missing-options");
+    let path = dir.join("registry.json");
+    let path_arg = path.to_str().unwrap();
+    let refused = run_cli(&["--registry", path_arg, "claim", "task-one"], 2);
+    assert!(refused.stdout.is_empty(), "{}", refused.stdout);
+    assert!(
+        refused.stderr.starts_with(
+            "usage: dibs claim [-h] [-j] [--registry REGISTRY] --holder HOLDER --ttl TTL"
+        ),
+        "{}",
+        refused.stderr
+    );
+    assert!(
+        refused
+            .stderr
+            .contains("dibs claim: error: the following arguments are required: --holder, --ttl"),
+        "{}",
+        refused.stderr
+    );
+    assert!(!path.exists());
+}
+
+#[test]
+fn cli_top_level_missing_arguments_name_the_whole_missing_set() {
+    // DB-P113. The top level parser holds two required seats,
+    // the registry and the command, and each shortfall names
+    // exactly the seats the invocation left unfilled. One pin
+    // drives the three forms, a registry with no command, no
+    // arguments at all, and a command with no registry, each
+    // under the main usage at exit 2 with its missing list
+    // whole.
+    let dir = temp_dir("cli-top-level-missing");
+    let path = dir.join("registry.json");
+    let path = path.to_str().unwrap();
+    let no_command = run_cli(&["--registry", path], 2);
+    assert!(
+        no_command
+            .stderr
+            .starts_with("usage: dibs [-h] [-V] [-j] [--registry REGISTRY]"),
+        "{}",
+        no_command.stderr
+    );
+    assert!(
+        no_command
+            .stderr
+            .contains("dibs: error: the following arguments are required: command\n"),
+        "{}",
+        no_command.stderr
+    );
+    let nothing = run_cli(&[], 2);
+    assert!(
+        nothing
+            .stderr
+            .starts_with("usage: dibs [-h] [-V] [-j] [--registry REGISTRY]"),
+        "{}",
+        nothing.stderr
+    );
+    assert!(
+        nothing
+            .stderr
+            .contains("dibs: error: the following arguments are required: --registry, command\n"),
+        "{}",
+        nothing.stderr
+    );
+    let no_registry = run_cli(&["board"], 2);
+    assert!(
+        no_registry
+            .stderr
+            .starts_with("usage: dibs [-h] [-V] [-j] [--registry REGISTRY]"),
+        "{}",
+        no_registry.stderr
+    );
+    assert!(
+        no_registry
+            .stderr
+            .contains("dibs: error: the following arguments are required: --registry\n"),
+        "{}",
+        no_registry.stderr
+    );
+}
+
+#[test]
+fn cli_claim_with_holder_standing_last_expects_one_argument() {
+    // DB-P113. An option standing last with no value draws the
+    // parser's expected one argument refusal under the claim
+    // usage at exit 2, a sentence apart from the missing
+    // options list the claim pin above holds.
+    let dir = temp_dir("cli-claim-holder-last");
+    let path = dir.join("registry.json");
+    let path = path.to_str().unwrap();
+    let refused = run_cli(&["--registry", path, "claim", "task-one", "--holder"], 2);
+    assert!(
+        refused.stderr.starts_with(
+            "usage: dibs claim [-h] [-j] [--registry REGISTRY] --holder HOLDER --ttl TTL"
+        ),
+        "{}",
+        refused.stderr
+    );
+    assert!(
+        refused
+            .stderr
+            .contains("dibs claim: error: argument --holder: expected one argument"),
+        "{}",
+        refused.stderr
+    );
+}
+
+#[test]
+fn cli_board_with_a_stray_token_names_the_unrecognized_argument() {
+    // DB-P113. A stray token after a command that takes no
+    // positional is refused at the top level as an
+    // unrecognized argument under the main usage at exit 2,
+    // over a registry that stands, so the refusal is the
+    // parser's and not a missing file's.
+    let dir = temp_dir("cli-board-stray-token");
+    let path = dir.join("registry.json");
+    let path = path.to_str().unwrap();
+    run_cli(&["--registry", path, "offer", "task-one"], 0);
+    let refused = run_cli(&["--registry", path, "board", "stray-token"], 2);
+    assert!(
+        refused
+            .stderr
+            .starts_with("usage: dibs [-h] [-V] [-j] [--registry REGISTRY]"),
+        "{}",
+        refused.stderr
+    );
+    assert!(
+        refused
+            .stderr
+            .contains("dibs: error: unrecognized arguments: stray-token"),
+        "{}",
+        refused.stderr
+    );
+}
+
+#[test]
 fn registry_documents_without_a_byte_order_mark_read_in_each_encoding() {
     // The Python json module detected the encoding of the
     // bytes it was handed by the NUL pattern of the opening
