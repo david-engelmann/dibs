@@ -504,6 +504,10 @@ fn ci_carries_the_fleet_credential_hygiene() {
     }
     let stripped_once = text.replacen("          persist-credentials: false\n", "", 1);
     assert!(ci_hygiene_holds(&stripped_once).is_err());
+    let persist_line = "          persist-credentials: false\n";
+    let last = text.rfind(persist_line).unwrap();
+    let stripped_last = [&text[..last], &text[last + persist_line.len()..]].concat();
+    assert!(ci_hygiene_holds(&stripped_last).is_err());
     let elevated = text.replace("contents: read", "contents: write");
     assert!(ci_hygiene_holds(&elevated).is_err());
     let write_all = text.replace("permissions:\n  contents: read", "permissions: write-all");
