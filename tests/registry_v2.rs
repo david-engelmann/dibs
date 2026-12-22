@@ -2066,6 +2066,104 @@ fn compact_crash_idempotence_incremental_archival_and_alias_refusals() {
         assert_eq!(std::fs::read(&path).unwrap(), reg_at_7, "case {label}");
     }
 
+    // Missing archive refusal (DB-P151): with a compaction standing through
+    // seq 4 and the archive file removed, driving compact to a later
+    // through_seq answers the missing events refusal whole, the registry
+    // bytes standing untouched and the archive still absent. No other arm
+    // can answer a deleted archive, since the verification cannot proceed
+    // without the standing prefix.
+    std::fs::write(&path, &reg_at_4).unwrap();
+    std::fs::remove_file(&archive).unwrap();
+    let missing_archive_err = expect_error(reg.compact(7, &archive, &at(48)));
+    assert!(matches!(missing_archive_err, Error::Refusal(_)));
+    assert_eq!(missing_archive_err.exit_code(), 1);
+    assert_eq!(
+        missing_archive_err.message(),
+        "the archive file is missing events 1 through 4 from the standing compaction"
+    );
+    assert_eq!(std::fs::read(&path).unwrap(), reg_at_4);
+    assert!(!archive.exists());
+    std::fs::write(&path, &reg_at_7).unwrap();
+    std::fs::write(&archive, &ref_bytes).unwrap();
+
+    // Unterminated bytes past the request refusal (DB-P152): with the
+    // registry compacted through 4 and the archive holding the canonical
+    // lines 1 to 7 whole plus an unterminated partial eighth line, driving
+    // compact at through_seq 7 answers the unterminated bytes refusal
+    // whole, since the complete lines already reach the request and the
+    // trailing partial stands past it. Both files stand byte identical
+    // afterward, with zero truncation or mutation.
+    std::fs::write(&path, &reg_at_4).unwrap();
+    let line_8 = "{\"seq\": 8, \"kind\": \"claimed\", \"item\": \"beta\", \"holder\": \"dave\", \"at\": \"2031-05-04T12:00:33+00:00\", \"epoch\": 1, \"previous_holder\": null}";
+    let mut unterminated = ref_bytes.clone();
+    unterminated.extend_from_slice(&line_8.as_bytes()[..19]);
+    std::fs::write(&archive, &unterminated).unwrap();
+    let unterminated_err = expect_error(reg.compact(7, &archive, &at(48)));
+    assert!(matches!(unterminated_err, Error::Refusal(_)));
+    assert_eq!(unterminated_err.exit_code(), 1);
+    assert_eq!(
+        unterminated_err.message(),
+        "the archive file holds unterminated bytes past requested through_seq 7"
+    );
+    assert_eq!(std::fs::read(&path).unwrap(), reg_at_4);
+    assert_eq!(std::fs::read(&archive).unwrap(), unterminated);
+    std::fs::write(&path, &reg_at_7).unwrap();
+    std::fs::write(&archive, &ref_bytes).unwrap();
+
+    // Canonical form refusals (DB-P153): an archive carrying one complete
+    // line ending in a carriage return and a line feed answers the whole
+    // archive sentence ahead of all parsing, which is what divides this
+    // arm from the per line canonical seat answering in different words.
+    let cr_bytes = format!("{}\r\n", ref_lines[0]).into_bytes();
+    std::fs::write(&archive, &cr_bytes).unwrap();
+    let cr_err = expect_error(reg.compact(9, &archive, &at(48)));
+    assert!(matches!(cr_err, Error::Refusal(_)));
+    assert_eq!(cr_err.exit_code(), 1);
+    assert_eq!(
+        cr_err.message(),
+        "the archive file is not canonical JSON Lines"
+    );
+    assert_eq!(std::fs::read(&archive).unwrap(), cr_bytes);
+    assert_eq!(std::fs::read(&path).unwrap(), reg_at_7);
+
+    // An archive whose complete lines carry a byte that is not valid
+    // UTF-8 answers the UTF-8 sentence whole, rather than any sentence
+    // of the archive line family the per line parsing speaks.
+    let non_utf8_bytes: Vec<u8> = b"{\"seq\": 1, \"kind\": \xff}\n".to_vec();
+    std::fs::write(&archive, &non_utf8_bytes).unwrap();
+    let utf8_err = expect_error(reg.compact(9, &archive, &at(48)));
+    assert!(matches!(utf8_err, Error::Refusal(_)));
+    assert_eq!(utf8_err.exit_code(), 1);
+    assert_eq!(utf8_err.message(), "the archive file is not valid UTF-8");
+    assert_eq!(std::fs::read(&archive).unwrap(), non_utf8_bytes);
+    assert_eq!(std::fs::read(&path).unwrap(), reg_at_7);
+    std::fs::write(&archive, &ref_bytes).unwrap();
+
+    // Archive read failure (DB-P154): a directory standing at the archive
+    // path passes the path validation whole, since it names a file
+    // component and aliases neither the registry file nor its lock file,
+    // and the read that follows fails in a way other than NotFound. The
+    // drive asserts the failure class at exit 1 and the message opening
+    // with the archive read sentence, asserting nothing about the
+    // operating system error text that follows it, which differs by
+    // platform, and nothing about the archive lock file the drive leaves
+    // standing beside the directory.
+    let dir_archive = dir.join("archive-dir");
+    std::fs::create_dir(&dir_archive).unwrap();
+    let read_err = expect_error(reg.compact(9, &dir_archive, &at(48)));
+    assert!(matches!(read_err, Error::Failure(_)));
+    assert_eq!(read_err.exit_code(), 1);
+    assert!(
+        read_err
+            .message()
+            .starts_with("the archive file cannot be read"),
+        "read_err: {:?}",
+        read_err.message()
+    );
+    assert_eq!(std::fs::read(&path).unwrap(), reg_at_7);
+    std::fs::remove_file(dir.join("archive-dir.lock")).unwrap();
+    std::fs::remove_dir(&dir_archive).unwrap();
+
     // Exclusive `<archive>.lock` contention pin: holding an exclusive lock on `events.jsonl.lock`
     // blocks `compact` until the lock is released!
     std::fs::write(&archive, &ref_bytes).unwrap();
