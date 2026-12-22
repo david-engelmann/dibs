@@ -3319,6 +3319,26 @@ fn validate_history_against_items(items: &[Item], history: &[Event]) -> Result<(
     Ok(())
 }
 
+/// Judge a reset event against the standing item's takeover cap,
+/// answering the cap where the event may stand (DB-23).
+fn reset_event_cap(item: &StoredItem, event: &Event) -> Result<u64> {
+    let Some(cap) = item.max_takeovers else {
+        return Err(corrupt(format!(
+            "a reset event stands on item {}, which carries no max_takeovers",
+            py_repr(&event.item)
+        )));
+    };
+    if event.epoch < (cap as i128) + 1 {
+        return Err(corrupt(format!(
+            "a reset event on item {} carries epoch {}, below the minimum epoch {} for max_takeovers {cap}",
+            py_repr(&event.item),
+            event.epoch,
+            (cap as i128) + 1
+        )));
+    }
+    Ok(cap)
+}
+
 /// Join items, optional compaction baseline, and post-compaction
 /// history of a dibs-registry/2 document (DB-7, DB-23, DB-24).
 fn validate_history_against_items_v2(
@@ -3418,20 +3438,7 @@ fn validate_history_against_items_v2(
                     )));
                 }
                 if event.kind == "reset" {
-                    let Some(cap) = standing_item.max_takeovers else {
-                        return Err(corrupt(format!(
-                            "a reset event stands on item {}, which carries no max_takeovers",
-                            py_repr(&event.item)
-                        )));
-                    };
-                    if event.epoch < (cap as i128) + 1 {
-                        return Err(corrupt(format!(
-                            "a reset event on item {} carries epoch {}, below the minimum epoch {} for max_takeovers {cap}",
-                            py_repr(&event.item),
-                            event.epoch,
-                            (cap as i128) + 1
-                        )));
-                    }
+                    reset_event_cap(standing_item, event)?;
                 }
                 let chain = match event.kind.as_str() {
                     "offered" => ChainV2 {
@@ -3616,20 +3623,7 @@ fn validate_history_against_items_v2(
                 }
             }
             "reset" => {
-                let Some(cap) = standing_item.max_takeovers else {
-                    return Err(corrupt(format!(
-                        "a reset event stands on item {}, which carries no max_takeovers",
-                        py_repr(&event.item)
-                    )));
-                };
-                if event.epoch < (cap as i128) + 1 {
-                    return Err(corrupt(format!(
-                        "a reset event on item {} carries epoch {}, below the minimum epoch {} for max_takeovers {cap}",
-                        py_repr(&event.item),
-                        event.epoch,
-                        (cap as i128) + 1
-                    )));
-                }
+                let cap = reset_event_cap(standing_item, event)?;
                 if chain.max_takeovers < cap {
                     return Err(corrupt(format!(
                         "a reset event on item {} fires at takeover_count {}, below max_takeovers {cap}",
