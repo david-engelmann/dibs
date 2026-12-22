@@ -2342,6 +2342,74 @@ fn cli_v2_end_to_end_human_and_json_modes() {
         "error: item dependencies contain a cycle\n"
     );
 
+    // The binary's own DB-S3 numeric validator seats (DB-P167): the offer
+    // arm judges the typed priority and max_takeovers through the library
+    // validators at its own seats, and the compact arm judges the typed
+    // through_seq at its own seat, and no standing drive presented an out
+    // of range figure to either subcommand. Each drive below presents one
+    // against a fresh registry path and requires exit 2, the validator
+    // sentence standing whole on standard error, and no registry file
+    // standing afterward.
+    let prio_path = dir.join("validator-priority.json");
+    let prio_err = run_cli(
+        &[
+            "--registry",
+            prio_path.to_str().unwrap(),
+            "offer",
+            "probe-item",
+            "--priority",
+            "4",
+        ],
+        None,
+        2,
+    );
+    assert_eq!(
+        prio_err.stderr,
+        "error: invalid priority 4, use an integer from 0 to 3\n"
+    );
+    assert!(!prio_path.exists());
+
+    let cap_path = dir.join("validator-takeovers.json");
+    let cap_err = run_cli(
+        &[
+            "--registry",
+            cap_path.to_str().unwrap(),
+            "offer",
+            "probe-item",
+            "--max-takeovers",
+            "0",
+        ],
+        None,
+        2,
+    );
+    assert_eq!(
+        cap_err.stderr,
+        "error: invalid max_takeovers 0, use an integer from 1 to 1000\n"
+    );
+    assert!(!cap_path.exists());
+
+    let seq_path = dir.join("validator-compact.json");
+    let seq_archive = dir.join("validator-compact.jsonl");
+    let seq_err = run_cli(
+        &[
+            "--registry",
+            seq_path.to_str().unwrap(),
+            "compact",
+            "--through-seq",
+            "0",
+            "--archive",
+            seq_archive.to_str().unwrap(),
+        ],
+        None,
+        2,
+    );
+    assert_eq!(
+        seq_err.stderr,
+        "error: invalid through_seq 0, use a positive integer at most 18446744073709551615\n"
+    );
+    assert!(!seq_path.exists());
+    assert!(!seq_archive.exists());
+
     // 3. CLI board (human) shows open and blocked effective statuses in offer order.
     let board_h = run_cli(&["--registry", p, "board"], None, 0);
     assert_eq!(
