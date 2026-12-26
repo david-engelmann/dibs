@@ -34,6 +34,148 @@ fn read(name: &str) -> String {
     std::fs::read_to_string(root().join(name)).unwrap()
 }
 
+/// Count the tests one source file carries, as the triple of all
+/// tests, the tests standing only on Windows, and the tests standing
+/// only on Unix. A plain count of the `#[test]` lines misses every
+/// test a `macro_rules!` definition generates, so the definitions are
+/// found first and the tests inside each body are counted there, and
+/// the body's invocation sites outside the definitions are counted as
+/// generating that many each. A test's platform gates are read from
+/// the attribute lines standing over it, and a generated test carries
+/// the gates standing over its invocation site.
+fn count_source_tests(text: &str) -> (usize, usize, usize) {
+    // Blank the string contents and the line comments, so braces and
+    // names inside them cannot disturb the spans or the counts.
+    let stripped: Vec<String> = text
+        .lines()
+        .map(|line| {
+            let mut out = String::new();
+            let mut chars = line.chars().peekable();
+            let mut in_string = false;
+            while let Some(c) = chars.next() {
+                if in_string {
+                    if c == '\\' {
+                        chars.next();
+                    } else if c == '"' {
+                        in_string = false;
+                    }
+                } else if c == '"' {
+                    in_string = true;
+                } else if c == '/' && chars.peek() == Some(&'/') {
+                    break;
+                } else {
+                    out.push(c);
+                }
+            }
+            out
+        })
+        .collect();
+    let lines: Vec<&str> = text.lines().collect();
+
+    // The span of each macro definition, from its `macro_rules!` line
+    // to the line where its braces balance again, with the number of
+    // tests its body carries.
+    let mut spans: Vec<(usize, usize, String, usize)> = Vec::new();
+    for (i, line) in stripped.iter().enumerate() {
+        let Some(rest) = line.trim_start().strip_prefix("macro_rules!") else {
+            continue;
+        };
+        let name: String = rest
+            .trim_start()
+            .chars()
+            .take_while(|c| c.is_alphanumeric() || *c == '_')
+            .collect();
+        let mut depth: i64 = 0;
+        let mut body_tests = 0;
+        let mut end = i;
+        for (j, body_line) in stripped.iter().enumerate().skip(i) {
+            depth += body_line.matches('{').count() as i64;
+            depth -= body_line.matches('}').count() as i64;
+            if lines[j].trim() == "#[test]" {
+                body_tests += 1;
+            }
+            end = j;
+            if j > i && depth <= 0 {
+                break;
+            }
+        }
+        spans.push((i, end, name, body_tests));
+    }
+    let in_span = |idx: usize| spans.iter().any(|(a, b, _, _)| idx >= *a && idx <= *b);
+
+    // The platform gates standing over one line, read from the
+    // attribute block immediately above it.
+    let gates_over = |idx: usize| -> (bool, bool) {
+        let mut windows = false;
+        let mut unix = false;
+        let mut j = idx;
+        while j > 0 {
+            let above = lines[j - 1].trim();
+            if above.starts_with("#[") {
+                if above == "#[cfg(windows)]" {
+                    windows = true;
+                }
+                if above == "#[cfg(unix)]" {
+                    unix = true;
+                }
+                j -= 1;
+            } else {
+                break;
+            }
+        }
+        (windows, unix)
+    };
+
+    let mut total = 0;
+    let mut windows_only = 0;
+    let mut unix_only = 0;
+    for (i, line) in lines.iter().enumerate() {
+        if in_span(i) || line.trim() != "#[test]" {
+            continue;
+        }
+        total += 1;
+        let (w, u) = gates_over(i);
+        if w {
+            windows_only += 1;
+        }
+        if u {
+            unix_only += 1;
+        }
+    }
+    for (_, _, name, body_tests) in &spans {
+        if *body_tests == 0 {
+            continue;
+        }
+        let needle = format!("{name}!");
+        for (i, line) in stripped.iter().enumerate() {
+            if in_span(i) {
+                continue;
+            }
+            let mut from = 0;
+            while let Some(found) = line[from..].find(&needle) {
+                let at = from + found;
+                let before_ok = at == 0
+                    || !matches!(
+                        line[..at].chars().next_back(),
+                        Some(c) if c.is_alphanumeric() || c == '_'
+                    );
+                if before_ok {
+                    total += body_tests;
+                    let (w, u) = gates_over(i);
+                    if w {
+                        windows_only += body_tests;
+                    }
+                    if u {
+                        unix_only += body_tests;
+                    }
+                }
+                from = at + needle.len();
+            }
+        }
+    }
+    (total, windows_only, unix_only)
+}
+
 #[test]
 fn seed_files_exist() {
     for name in ["README.md", "LICENSE", ".gitignore"] {
@@ -664,16 +806,28 @@ fn roadmap_and_manifest_versions_and_python_smoke_count_stay_in_sync() {
     assert_eq!(root_version, pyproject_version);
     assert_eq!(root_version, py_version);
 
-    let scan_tests = read("crates/codepoint_scan/tests/scan.rs")
-        .lines()
-        .filter(|line| line.trim() == "#[test]")
-        .count();
-    assert_eq!(scan_tests, 25);
-    let setup_tests = read("tests/setup.rs")
-        .lines()
-        .filter(|line| line.trim() == "#[test]")
-        .count();
-    assert_eq!(setup_tests, 21);
+    // The census figures are derived from the suites themselves, not
+    // carried as literals (DB-P170): the root figures are counted over
+    // the root test sources with the macro generated tests counted at
+    // their invocation sites, the scanner figures are counted over the
+    // scanner suite, and each platform split is read from the gates
+    // standing over the tests, so a test added anywhere in the
+    // workspace fails this pin until the README sentence moves with it.
+    let (root_tests, root_windows_only, root_unix_only) = [
+        "tests/dibs.rs",
+        "tests/fixtures.rs",
+        "tests/setup.rs",
+        "tests/registry_v2.rs",
+        "src/lib.rs",
+        "src/bin/dibs.rs",
+    ]
+    .iter()
+    .map(|path| count_source_tests(&read(path)))
+    .fold((0, 0, 0), |sum, one| {
+        (sum.0 + one.0, sum.1 + one.1, sum.2 + one.2)
+    });
+    let (scan_tests, scan_windows_only, scan_unix_only) =
+        count_source_tests(&read("crates/codepoint_scan/tests/scan.rs"));
 
     let py_smoke = read("tests/test_binding_smoke.py");
     let py_count = py_smoke
@@ -683,10 +837,18 @@ fn roadmap_and_manifest_versions_and_python_smoke_count_stay_in_sync() {
     let readme = read("README.md");
     let status = status_section(&readme);
     let expected_census = format!(
-        "The Rust workspace suite carries 237 tests across 212 root `dibs-ai` tests and \
-         {scan_tests} `codepoint_scan` tests, running 236 on Unix (211 root and 25 scanner) \
-         and 220 on Windows (202 root and 18 scanner), and the Python binding smoke test \
-         carries {py_count},"
+        "The Rust workspace suite carries {} tests across {} root `dibs-ai` tests and \
+         {scan_tests} `codepoint_scan` tests, running {} on Unix ({} root and {} scanner) \
+         and {} on Windows ({} root and {} scanner), and the Python binding smoke test \
+         carries {py_count},",
+        root_tests + scan_tests,
+        root_tests,
+        root_tests + scan_tests - root_windows_only - scan_windows_only,
+        root_tests - root_windows_only,
+        scan_tests - scan_windows_only,
+        root_tests + scan_tests - root_unix_only - scan_unix_only,
+        root_tests - root_unix_only,
+        scan_tests - scan_unix_only,
     );
     assert!(
         status.contains(&expected_census),

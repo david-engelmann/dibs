@@ -408,6 +408,47 @@ def test_offer_many_atomicity_and_validation(tmp_path):
     assert [r["id"] for r in dibs.board(registry, T0)] == ["standing-item"]
 
 
+def test_offer_many_batch_spec_identity_refusals(tmp_path):
+    # The batch spec identity family (DB-P168): a dictionary spec whose
+    # identity is missing, mistyped, or miskeyed, and an entry that is
+    # neither a string nor a dictionary, each refuse at the binding's own
+    # ingestion seat with its own class and sentence, and no registry
+    # file stands afterward.
+    keys_path = tmp_path / "registry-keys.json"
+    with pytest.raises(dibs.InvalidRequestError) as keys_refusal:
+        dibs.offer_many(str(keys_path), [{7: "task-one"}], T0)
+    assert str(keys_refusal.value) == "offer spec dictionary keys must be strings"
+    assert not keys_path.exists()
+
+    missing_path = tmp_path / "registry-missing.json"
+    with pytest.raises(dibs.InvalidRequestError) as missing_refusal:
+        dibs.offer_many(str(missing_path), [{"note": "no id here"}], T0)
+    assert str(missing_refusal.value) == (
+        "offer spec dictionary is missing required field 'id'"
+    )
+    assert not missing_path.exists()
+
+    id_path = tmp_path / "registry-id.json"
+    with pytest.raises(TypeError) as id_refusal:
+        dibs.offer_many(str(id_path), [{"id": 7}], T0)
+    assert str(id_refusal.value) == "offer spec 'id' must be a string"
+    assert not id_path.exists()
+
+    note_path = tmp_path / "registry-note.json"
+    with pytest.raises(TypeError) as note_refusal:
+        dibs.offer_many(str(note_path), [{"id": "task-one", "note": 7}], T0)
+    assert str(note_refusal.value) == "offer spec 'note' must be a string"
+    assert not note_path.exists()
+
+    entry_path = tmp_path / "registry-entry.json"
+    with pytest.raises(TypeError) as entry_refusal:
+        dibs.offer_many(str(entry_path), [7], T0)
+    assert str(entry_refusal.value) == (
+        "each offer spec must be a string item id or a dictionary"
+    )
+    assert not entry_path.exists()
+
+
 def test_claim_next_and_show_lazy_expiry_and_takeover(tmp_path):
     registry = str(tmp_path / "registry.json")
 
