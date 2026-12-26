@@ -5572,14 +5572,7 @@ impl Registry {
             return Err(item_not_found_message(item_id));
         }
         self.mutate(|document| {
-            let index = match document
-                .items
-                .iter()
-                .position(|item| item.core.id == item_id)
-            {
-                Some(index) => index,
-                None => return Err(item_not_found_message(item_id)),
-            };
+            let index = item_index(document, item_id)?;
             let live = Self::lease_live(&document.items[index].core, now)?;
             let completed = Self::completed_set(document);
             match Self::item_effective_status(&document.items[index], live, &completed) {
