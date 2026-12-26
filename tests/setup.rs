@@ -1094,11 +1094,7 @@ fn release_workflow_holds(text: &str) -> Result<(), String> {
         }
         let unbulleted = line.strip_prefix("- ").unwrap_or(line);
         if let Some(rest) = unbulleted.strip_prefix("if:") {
-            let normalized = rest
-                .trim()
-                .trim_matches(|c| c == '\'' || c == '"')
-                .to_lowercase();
-            if normalized == "false" {
+            if if_value_is_false(rest) {
                 return Err(format!("disabled job or step: {line}"));
             }
         }
