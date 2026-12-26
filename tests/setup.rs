@@ -42,7 +42,10 @@ fn read(name: &str) -> String {
 /// the body's invocation sites outside the definitions are counted as
 /// generating that many each. A test's platform gates are read from
 /// the attribute lines standing over it, and a generated test carries
-/// the gates standing over its invocation site.
+/// the gates standing over its invocation site. Only the windows and
+/// unix spellings are read, and any other cfg gate standing over a
+/// counted test fails the count outright, so a gate the derivation
+/// cannot read can never split silently (DB-P176).
 fn count_source_tests(text: &str) -> (usize, usize, usize) {
     // Blank the string contents and the line comments, so braces and
     // names inside them cannot disturb the spans or the counts.
@@ -114,9 +117,13 @@ fn count_source_tests(text: &str) -> (usize, usize, usize) {
             if above.starts_with("#[") {
                 if above == "#[cfg(windows)]" {
                     windows = true;
-                }
-                if above == "#[cfg(unix)]" {
+                } else if above == "#[cfg(unix)]" {
                     unix = true;
+                } else if above.starts_with("#[cfg") {
+                    panic!(
+                        "unrecognised platform gate {above} standing over a counted test, \
+                         the census derivation reads only the windows and unix spellings"
+                    );
                 }
                 j -= 1;
             } else {
