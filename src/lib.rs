@@ -4307,12 +4307,13 @@ impl Drop for LockGuard {
 }
 
 /// The failure a command answers when the file it locked is
-/// not the file standing at the registry lock path, assembled
-/// once for the seats that judge that case (DB-P62).
-fn lock_identity_error(lock_path: &Path) -> Error {
+/// not the file standing at the target lock path, assembled
+/// once for the seats that judge that case (DB-P62), with the
+/// target named by the label the caller locked under (DB-P171).
+fn lock_identity_error(lock_path: &Path, target_label: &str) -> Error {
     Error::Failure(format!(
         "the lock file at {} is not the file this command locked, \
-         so the registry was left unchanged",
+         so the {target_label} was left unchanged",
         lock_path.display()
     ))
 }
@@ -4349,7 +4350,7 @@ impl LockGuard {
         if self.identity_holds() {
             Ok(())
         } else {
-            Err(lock_identity_error(&self.lock_path))
+            Err(lock_identity_error(&self.lock_path, "registry"))
         }
     }
 
@@ -4798,15 +4799,7 @@ impl Registry {
                 return Ok(Some(guard));
             }
             if attempt == 5 {
-                return Err(if target_label == "registry" {
-                    lock_identity_error(lock_path)
-                } else {
-                    Error::Failure(format!(
-                        "the lock file at {} is not the file this command locked, \
-                         so the {target_label} was left unchanged",
-                        lock_path.display()
-                    ))
-                });
+                return Err(lock_identity_error(lock_path, target_label));
             }
         }
         unreachable!()
@@ -5579,14 +5572,7 @@ impl Registry {
             return Err(item_not_found_message(item_id));
         }
         self.mutate(|document| {
-            let index = match document
-                .items
-                .iter()
-                .position(|item| item.core.id == item_id)
-            {
-                Some(index) => index,
-                None => return Err(item_not_found_message(item_id)),
-            };
+            let index = item_index(document, item_id)?;
             let live = Self::lease_live(&document.items[index].core, now)?;
             let completed = Self::completed_set(document);
             match Self::item_effective_status(&document.items[index], live, &completed) {

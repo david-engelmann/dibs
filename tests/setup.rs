@@ -41,8 +41,15 @@ fn read(name: &str) -> String {
 /// found first and the tests inside each body are counted there, and
 /// the body's invocation sites outside the definitions are counted as
 /// generating that many each. A test's platform gates are read from
-/// the attribute lines standing over it, and a generated test carries
-/// the gates standing over its invocation site.
+/// the attribute block standing over it, with a gate split across
+/// lines read whole, and a generated test carries the gates standing
+/// over the test inside the macro body and the gates standing over
+/// its invocation site together, standing on a platform only where
+/// both let it stand. Only the windows and unix spellings are read.
+/// A `cfg_attr` attribute never decides whether the item under it
+/// stands and is passed over, and any other cfg gate standing over a
+/// counted test fails the count outright, so a gate the derivation
+/// cannot read can never split silently (DB-P176).
 fn count_source_tests(text: &str) -> (usize, usize, usize) {
     // Blank the string contents and the line comments, so braces and
     // names inside them cannot disturb the spans or the counts.
@@ -72,10 +79,80 @@ fn count_source_tests(text: &str) -> (usize, usize, usize) {
         .collect();
     let lines: Vec<&str> = text.lines().collect();
 
+    // The attribute items standing in the file. An item opens on a
+    // line whose trimmed form starts with `#[` and runs until its
+    // square brackets balance again, so an attribute split across
+    // lines stands as one item. The balance is counted on the
+    // stripped lines, where string contents are blanked and cannot
+    // disturb it.
+    let mut items: Vec<(usize, usize)> = Vec::new();
+    {
+        let mut i = 0;
+        while i < stripped.len() {
+            if !stripped[i].trim_start().starts_with("#[") {
+                i += 1;
+                continue;
+            }
+            let mut depth: i64 = 0;
+            let mut j = i;
+            loop {
+                depth += stripped[j].matches('[').count() as i64;
+                depth -= stripped[j].matches(']').count() as i64;
+                if depth <= 0 || j + 1 >= stripped.len() {
+                    break;
+                }
+                j += 1;
+            }
+            items.push((i, j));
+            i = j + 1;
+        }
+    }
+
+    // The platform gates standing over one line, read from the
+    // attribute block immediately above it. The block is read item
+    // by item, each item whole, so a gate split across lines is
+    // judged as the one gate it is. An item is a platform gate only
+    // when it is a cfg attribute proper. A `cfg_attr` attribute never
+    // decides whether the item under it stands, so it is passed
+    // over, as is every attribute that is not a cfg gate at all.
+    let gates_over = |idx: usize| -> (bool, bool) {
+        let mut windows = false;
+        let mut unix = false;
+        let mut end = idx;
+        for (start, item_end) in items.iter().rev() {
+            if *item_end + 1 != end {
+                continue;
+            }
+            let text: String = lines[*start..=*item_end]
+                .iter()
+                .map(|line| line.trim())
+                .collect::<Vec<_>>()
+                .join(" ");
+            let compact: String = text.chars().filter(|c| !c.is_whitespace()).collect();
+            if compact.starts_with("#[cfg_attr(") {
+                // Passed over, as the comment above states.
+            } else if compact.starts_with("#[cfg(") {
+                if compact == "#[cfg(windows)]" {
+                    windows = true;
+                } else if compact == "#[cfg(unix)]" {
+                    unix = true;
+                } else {
+                    panic!(
+                        "unrecognised platform gate {text} standing over a counted test, \
+                         the census derivation reads only the windows and unix spellings"
+                    );
+                }
+            }
+            end = *start;
+        }
+        (windows, unix)
+    };
+
     // The span of each macro definition, from its `macro_rules!` line
-    // to the line where its braces balance again, with the number of
-    // tests its body carries.
-    let mut spans: Vec<(usize, usize, String, usize)> = Vec::new();
+    // to the line where its braces balance again, with the platform
+    // gates of the tests its body carries, read at each body test.
+    type BodyGates = Vec<(bool, bool)>;
+    let mut spans: Vec<(usize, usize, String, BodyGates)> = Vec::new();
     for (i, line) in stripped.iter().enumerate() {
         let Some(rest) = line.trim_start().strip_prefix("macro_rules!") else {
             continue;
@@ -86,45 +163,22 @@ fn count_source_tests(text: &str) -> (usize, usize, usize) {
             .take_while(|c| c.is_alphanumeric() || *c == '_')
             .collect();
         let mut depth: i64 = 0;
-        let mut body_tests = 0;
+        let mut body_gates: Vec<(bool, bool)> = Vec::new();
         let mut end = i;
         for (j, body_line) in stripped.iter().enumerate().skip(i) {
             depth += body_line.matches('{').count() as i64;
             depth -= body_line.matches('}').count() as i64;
             if lines[j].trim() == "#[test]" {
-                body_tests += 1;
+                body_gates.push(gates_over(j));
             }
             end = j;
             if j > i && depth <= 0 {
                 break;
             }
         }
-        spans.push((i, end, name, body_tests));
+        spans.push((i, end, name, body_gates));
     }
     let in_span = |idx: usize| spans.iter().any(|(a, b, _, _)| idx >= *a && idx <= *b);
-
-    // The platform gates standing over one line, read from the
-    // attribute block immediately above it.
-    let gates_over = |idx: usize| -> (bool, bool) {
-        let mut windows = false;
-        let mut unix = false;
-        let mut j = idx;
-        while j > 0 {
-            let above = lines[j - 1].trim();
-            if above.starts_with("#[") {
-                if above == "#[cfg(windows)]" {
-                    windows = true;
-                }
-                if above == "#[cfg(unix)]" {
-                    unix = true;
-                }
-                j -= 1;
-            } else {
-                break;
-            }
-        }
-        (windows, unix)
-    };
 
     let mut total = 0;
     let mut windows_only = 0;
@@ -142,8 +196,8 @@ fn count_source_tests(text: &str) -> (usize, usize, usize) {
             unix_only += 1;
         }
     }
-    for (_, _, name, body_tests) in &spans {
-        if *body_tests == 0 {
+    for (_, _, name, body_gates) in &spans {
+        if body_gates.is_empty() {
             continue;
         }
         let needle = format!("{name}!");
@@ -160,13 +214,21 @@ fn count_source_tests(text: &str) -> (usize, usize, usize) {
                         Some(c) if c.is_alphanumeric() || c == '_'
                     );
                 if before_ok {
-                    total += body_tests;
-                    let (w, u) = gates_over(i);
-                    if w {
-                        windows_only += body_tests;
-                    }
-                    if u {
-                        unix_only += body_tests;
+                    // A generated test stands on a platform only
+                    // where the gates over the test inside the macro
+                    // body and the gates over this invocation site
+                    // both let it stand.
+                    let (site_windows, site_unix) = gates_over(i);
+                    for &(body_windows, body_unix) in body_gates {
+                        total += 1;
+                        let on_windows = !body_unix && !site_unix;
+                        let on_unix = !body_windows && !site_windows;
+                        if on_windows && !on_unix {
+                            windows_only += 1;
+                        }
+                        if on_unix && !on_windows {
+                            unix_only += 1;
+                        }
                     }
                 }
                 from = at + needle.len();
@@ -1094,11 +1156,7 @@ fn release_workflow_holds(text: &str) -> Result<(), String> {
         }
         let unbulleted = line.strip_prefix("- ").unwrap_or(line);
         if let Some(rest) = unbulleted.strip_prefix("if:") {
-            let normalized = rest
-                .trim()
-                .trim_matches(|c| c == '\'' || c == '"')
-                .to_lowercase();
-            if normalized == "false" {
+            if if_value_is_false(rest) {
                 return Err(format!("disabled job or step: {line}"));
             }
         }
